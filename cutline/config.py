@@ -103,7 +103,7 @@ def load_settings() -> dict:
             return {}
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             _set_aside(path, exc)
             return {}
         if not isinstance(data, dict):
@@ -146,7 +146,7 @@ def cut_offset() -> tuple[float, float]:
         if not (math.isfinite(x) and math.isfinite(y)):
             return 0.0, 0.0
         return x, y
-    except (TypeError, ValueError, IndexError):
+    except (TypeError, ValueError, OverflowError, IndexError):
         return 0.0, 0.0
 
 
@@ -233,7 +233,8 @@ MAX_BLADE_KERF_MM = 10.0        # kerf.MAX_WIDTH_MM
 def _blade_kerf_mm(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value) if math.isfinite(value) and 0 <= value <= MAX_BLADE_KERF_MM else None
+    # The range is enough: NaN and infinity fail it, and math.isfinite overflows on a huge integer.
+    return float(value) if 0 <= value <= MAX_BLADE_KERF_MM else None
 
 
 def blade_kerf() -> dict[str, float]:
@@ -264,7 +265,7 @@ def kerf_corners() -> tuple[str, float]:
     if join not in kerf.JOINS:
         join = kerf.DEFAULT_JOIN
     limit = raw.get("kerf_limit")
-    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not math.isfinite(limit) or not (1.0 <= limit <= 100.0):
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not (1.0 <= limit <= 100.0):
         limit = kerf.DEFAULT_LIMIT
     return join, float(limit)
 
@@ -273,7 +274,7 @@ def save_kerf_corners(join: str, limit: float) -> pathlib.Path:
     from . import kerf
     if join not in kerf.JOINS:
         raise ValueError(f"Unknown kerf corner style: {join!r}")
-    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not math.isfinite(limit) or not (1.0 <= limit <= 100.0):
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not (1.0 <= limit <= 100.0):
         raise ValueError(f"Kerf miter limit must be from 1 to 100, got {limit!r}")
     with _SETTINGS_LOCK:
         data = load_settings()
@@ -493,11 +494,13 @@ def load_design_ui() -> dict:
     if not isinstance(raw, dict):
         return state
     if isinstance(raw.get("sidebar_width"), (int, float)) and not isinstance(raw.get("sidebar_width"), bool):
-        state["sidebar_width"] = max(220, min(560, int(round(raw["sidebar_width"]))))
+        width = raw["sidebar_width"]
+        if width == width:  # not NaN
+            state["sidebar_width"] = int(round(max(220, min(560, width))))
     if isinstance(raw.get("properties_ratio"), (int, float)) and not isinstance(raw.get("properties_ratio"), bool):
-        ratio = float(raw["properties_ratio"])
-        if math.isfinite(ratio):
-            state["properties_ratio"] = max(0.15, min(0.85, round(ratio, 3)))
+        ratio = raw["properties_ratio"]
+        if ratio == ratio:
+            state["properties_ratio"] = round(max(0.15, min(0.85, ratio)), 3)
     if isinstance(raw.get("active_panel"), str) and raw["active_panel"]:
         state["active_panel"] = raw["active_panel"]
     if raw.get("units") in ("mm", "in"):

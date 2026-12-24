@@ -3,6 +3,7 @@ from dataclasses import replace
 import math
 import os
 import tempfile
+import time
 from pathlib import Path
 import unittest
 import types
@@ -91,6 +92,254 @@ class TestDesignWorkspace(unittest.TestCase):
         with mock.patch.object(win, "on_refresh_status"):
             win.refresh_usb()
         return win
+
+    def run_threads_inline(self, win):
+        """Run a window's worker threads, and what they report, before the call that started them returns."""
+        def thread(target, daemon=None, **_kwargs):
+            return types.SimpleNamespace(start=target)
+        for patcher in (mock.patch.object(gui.threading, 'Thread', thread),
+                        mock.patch.object(win, '_idle', lambda callback, *args: callback(*args))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_palette(self, commands):
+        """Every command's callback, with no dialog shown and no cutter link."""
+        dialogs = [mock.patch.object(gui.Gtk.FileDialog, name) for name in ('open', 'save', 'select_folder', 'open_multiple')]
+        dialogs += [mock.patch.object(gui.Adw.Dialog, 'present'), mock.patch.object(gui.Gtk.Window, 'present'),
+                    mock.patch.object(cutters, 'discover_desktop', return_value=[]),
+                    mock.patch.object(cutters, 'open_link', side_effect=gui.transport.NotFound('offline test'))]
+        for patcher in dialogs:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        for command in commands:
+            with self.subTest(command=command.label):
+                command.callback()
+
+    def test_every_send_palette_command_runs(self):
+        win = self.make_window()
+        self.run_threads_inline(win)
+        self.run_palette([command for command in win.palette_commands() if command.category != 'Material'])
+
+    def test_every_design_palette_command_runs(self):
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        self.run_palette(win.design.palette_commands())
+
+    def test_manual_bluetooth_scan_runs_without_a_button(self):
+        win = self.make_window()
+        self.run_threads_inline(win)
+        for found in ([('AA:BB', 'CAMEO 4')], gui.transport.TransportError('radio off')):
+            with self.subTest(found=found), mock.patch.object(win, '_connection_mode', return_value='bluetooth'), \
+                    mock.patch.object(cutters, 'discover_desktop', side_effect=[found]):
+                win._scan_bluetooth(None)
+                self.assertFalse(win._manual_scanning)
+        self.assertEqual(win._bluetooth_devices, [('AA:BB', 'CAMEO 4')])
+
+    def test_library_category_choice_keeps_the_list_it_was_made_in(self):
+        """GTK crashes when a drop-down's list is replaced inside its own notify::selected."""
+        from cutline import library
+        from cutline.editor_model import Shape
+        from cutline.gtk_library import LibraryDialog
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        for name, category in (('Star', 'Shapes'), ('Card', 'Cards')):
+            library.save_to_library(name, (Shape('Rectangle', 1, 1, 10, 10),), category=category)
+        dialog = LibraryDialog(win.design)
+        self.assertEqual(dialog.category_names[1:], ['Cards', 'Shapes'])
+        with mock.patch.object(dialog.category, 'set_model') as replaced:
+            dialog.category.set_selected(1)
+        replaced.assert_not_called()
+        self.assertEqual([entry.name for entry in dialog.shown], ['Card'])
+
+    def test_layer_material_choice_keeps_the_list_it_was_made_in(self):
+        """A layer whose material is not saved here has an extra row, so its list differs from a fresh one."""
+        from cutline.editor_model import Layer, Project, Shape
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        design.replace_document(Project(200, 200, (Shape('Rectangle', 20, 20, 20, 20),),
+                                        layers=(Layer('Layer 1', material='Not saved here'),)))
+        design.current_layer = 'Layer 1'
+        design.load_layer_options()
+        chosen = design.layer_materials[1]
+        with mock.patch.object(design.layer_material, 'set_model') as replaced:
+            design.layer_material.set_selected(1)
+        replaced.assert_not_called()
+        self.assertEqual(design.project.layers[0].material, chosen)
+
+    def test_tool_holder_choice_keeps_the_list_it_was_made_in(self):
+        from cutline.editor_model import Layer, Project, Shape
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        design.cutter = graphtec.device_by_name('Silhouette Portrait 3')
+        design.replace_document(Project(200, 200, (Shape('Rectangle', 20, 20, 20, 20),),
+                                        layers=(Layer('Layer 1', holder=2),)))
+        design.current_layer = 'Layer 1'
+        design.load_layer_options()
+        with mock.patch.object(design.layer_holder, 'set_model') as replaced:
+            design.layer_holder.set_selected(1)
+        replaced.assert_not_called()
+        self.assertEqual(design.project.layers[0].holder, 1)
+
+    def test_edit_during_a_drag_ends_the_drag(self):
+        from cutline.editor import Drag
+        from cutline.editor_model import Shape
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        gesture = mock.Mock()
+        gesture.get_current_event_state.return_value = gui.Gdk.ModifierType(0)
+        for mode in ('move', 'scale'):
+            with self.subTest(mode=mode):
+                design.commit((Shape('Rectangle', 20, 20, 20, 20), Shape('Rectangle', 60, 20, 20, 20)), (0, 1))
+                design.drag = Drag(mode, 30, 30, 2, (0, 1), scale_anchor=(20, 20))
+                design.drag_update(gesture, 10, 10)
+                self.assertIsNotNone(design.draft)
+                design.delete_shape(None)
+                design.drag_update(gesture, 20, 20)
+                design.drag_end(gesture, 20, 20)
+                design.cancel_drag()
+                self.assertEqual(design.project.shapes, ())
+
+    def test_damaged_design_opened_from_send_is_reported(self):
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'bad.scc-template'
+            path.write_text('{not json')
+            with mock.patch.object(win, 'on_edit_template'), mock.patch.object(win.design, 'show_message') as message:
+                win.show_workspace(False)
+                win.open_any_path(path)
+        self.assertIn('bad.scc-template', message.call_args.args[0])
+
+    def test_unsaved_design_name_makes_a_file_name(self):
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        for name, expected in (('.', 'design'), ('/', '-'), ('A/B', 'A-B'), ('C:A\\B', 'C-A-B'), ('Card 2.5 in', 'Card 2.5 in'),
+                               ('art.svg', 'art'), (None, 'design')):
+            with self.subTest(name=name), mock.patch.object(design, 'file_dialog') as dialog:
+                design.source_name = name
+                design.save_as(None)
+                self.assertEqual(dialog.call_args.kwargs['save_name'], f'{expected}.scc-template')
+
+    def test_leaving_an_inline_rename_keeps_the_object_name(self):
+        from cutline.editor_model import Shape
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        design.commit((Shape('Rectangle', 20, 20, 20, 20, name='Foo', holder=2),), (0,))
+
+        def labels(widget):
+            if isinstance(widget, gui.Gtk.EditableLabel):
+                yield widget
+            child = widget.get_first_child()
+            while child is not None:
+                yield from labels(child)
+                child = child.get_next_sibling()
+
+        for text, expected in ((None, 'Foo'), ('Bar', 'Bar')):
+            label = next(labels(design.objects))
+            label.start_editing()
+            if text:
+                label.set_text(text)
+            label.stop_editing(True)
+            self.assertEqual(design.project.shapes[0].name, expected)
+
+    def test_trace_area_is_dropped_when_another_image_is_selected(self):
+        from cutline.editor_model import Shape
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        with tempfile.TemporaryDirectory() as folder:
+            from PIL import Image
+
+            from cutline import sticker_trace
+            path = Path(folder) / 'a.png'
+            Image.new('RGBA', (40, 30), (200, 0, 0, 255)).save(path)
+            image = sticker_trace.place(path, 200, 200)
+            design.commit((image, image, Shape('Rectangle', 1, 1, 5, 5)), (0,))
+            design.trace_area = area = object()
+            design.select_shape()
+            self.assertIs(design.trace_area, area, 'the same image keeps its area')
+            design.set_selection((1,))
+            self.assertIsNone(design.trace_area)
+
+    def test_error_text_with_markup_characters_is_shown(self):
+        win = self.make_window()
+
+        def labels(widget):
+            if isinstance(widget, gui.Gtk.Label):
+                yield widget.get_text()
+            child = widget.get_first_child()
+            while child is not None:
+                yield from labels(child)
+                child = child.get_next_sibling()
+
+        text = 'Could not read <3f> & more'
+        for row in (win.sheet_result, win.scan_result, win.connection_status, win.machine_status):
+            row.set_subtitle(text)
+            self.assertIn(text, list(labels(row)))
+        win.banner.set_title(text)
+        self.assertIn(text, list(labels(win.banner)))
+
+    def test_cleared_artwork_leaves_no_design_to_save(self):
+        from cutline.editor_model import Project, Shape
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        win.design.replace_document(Project(200, 200, (Shape('Rectangle', 20, 20, 20, 20),)))
+        win.send_from_design()
+        self.assertTrue(win.can_save_package())
+        win.on_clear_artwork()
+        self.assertFalse(win.can_save_package())
+
+    def test_canceled_pattern_choice_restores_the_fill_kind(self):
+        from cutline.editor_model import Shape
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        design.commit((Shape('Rectangle', 20, 20, 20, 20),), (0,))
+        with mock.patch.object(gui.Gtk.FileDialog, 'open'):
+            design.fill_kind.set_selected(design.fill_kinds.index('pattern'))
+        self.assertEqual(design.fill_kind.get_selected(), 0)
+
+    def test_cut_edge_on_a_path_it_cannot_weld_leaves_the_editor_working(self):
+        from cutline.template import CutPath
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        line = editor_model.editable_import(importer.Imported(
+            (CutPath(((10, 10), (40, 10)), closed=True, label='line'),), 100, 100, 'test', 'note', []))[0]
+        design.commit(tuple(line), (0,))
+        design.change_layers(lambda project: replace(
+            editor_model.with_layers(project),
+            layers=tuple(replace(layer, cut_edge=True) for layer in editor_model.layer_list(project))))
+        self.assertTrue(design.undo_button.get_sensitive())
+        self.assertIn('closed contours', design.status.get_text())
+
+    def test_skip_slots_ignores_digits_int_cannot_read(self):
+        win = self.make_window()
+        win.r_skip.set_text('1, \u00b2, 3')
+        self.assertEqual(win._skip_indices(), (1, 3))
+
+    def test_settings_that_cannot_be_saved_are_reported(self):
+        from cutline import config
+        win = self.make_window()
+        win.on_edit_template(blank=True)
+        design = win.design
+        with mock.patch.object(config, 'save_settings', side_effect=OSError('read-only')), \
+                mock.patch.object(win, 'toast') as toast, mock.patch.object(design, 'show_message') as message:
+            for action in (win.on_save_calibration, win.clear_software_offset, win.on_toggle_preset_favorite,
+                           win.on_toggle_preset_tested):
+                toast.reset_mock()
+                action()
+                toast.assert_called_once()
+                self.assertIn('read-only', toast.call_args.args[0])
+            design.remember_design(Path('x.scc-template'))   # the design itself is open or saved: nothing to report
+            message.assert_not_called()
+            design.clear_recent()
+            self.assertIn('read-only', message.call_args.args[0])
 
     def test_scan_start_offset_is_kept_for_the_cutter_and_moves_the_next_jobs_scan(self):
         from cutline import config
@@ -204,6 +453,25 @@ class TestDesignWorkspace(unittest.TestCase):
         application = win.get_application()
         self.assertFalse(application.handler_is_connected(other._removed), 'the application still calls a destroyed window')
         self.assertTrue(application.handler_is_connected(win._removed))
+
+    def test_a_destroyed_window_takes_its_design_timers_and_saves_the_dock_split(self):
+        from gi.repository import GLib
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.show_message("Cut file opened")
+        with mock.patch.object(design.dock, "get_height", return_value=500), \
+             mock.patch.object(design.dock, "get_visible", return_value=True):
+            design._on_dock_split()
+        timers = [design._notice_timer_id, design._split_save_id]
+        context = GLib.MainContext.default()
+        self.assertEqual([source for source in timers if context.find_source_by_id(source) is None], [])
+        with mock.patch.object(design, "_persist_ui") as persist:
+            win.destroy()
+        self.assertEqual([source for source in timers if context.find_source_by_id(source) is not None], [],
+                         'a timer of a destroyed window is still running')
+        persist.assert_called_once()
 
     def test_a_destroyed_window_is_freed(self):
         """GTK 4's destroy frees nothing while Python still refers to the window, and every signal
@@ -590,7 +858,7 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertIsNone(win._connection()[1])
             self.assertFalse(win.cut_button.get_sensitive())
 
-    def test_draw_in_design_starts_blank_and_prompts_before_replacing(self):
+    def test_a_blank_design_from_send_opens_beside_the_edited_one(self):
         win = self.make_window()
         original = win.job
         win.on_edit_template(blank=True)
@@ -604,28 +872,18 @@ class TestDesignWorkspace(unittest.TestCase):
         design.add_shape(None)
         design.open_send()
         project = design.project
-
-        def respond(response):
-            with mock.patch.object(gui.Adw.AlertDialog, 'present',
-                                   lambda dialog, _parent: dialog.emit('response', response)):
-                win.on_edit_template(blank=True)
-
-        respond('cancel')
-        self.assertEqual(design.project, project)
-        self.assertTrue(win.send_open, 'a cancelled blank start leaves Send on view')
+        self.assertTrue(win.send_open)
         win.on_edit_template()
         self.assertEqual(design.project, project)
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'saved.scc-template'
-            with mock.patch.object(design, 'file_dialog', side_effect=lambda _title, save, **_: save(path)):
-                respond('save')
-            self.assertEqual(editor_model.load_project(path), project)
+        with mock.patch.object(gui.Adw.AlertDialog, 'present') as asked:
+            win.on_edit_template(blank=True)
+            asked.assert_not_called()
         self.assertEqual(design.project.shapes, ())
+        self.assertEqual([document.history.current for document in design.designs], [project, design.project])
         design.add_shape(None)
-        respond('discard')
-        self.assertEqual(design.project.shapes, ())
         win.on_edit_template(replace_design=True)
         self.assertTrue(design.project.shapes)
+        self.assertEqual(next(iter(design.designs)).history.current, project)
 
     def test_send_does_not_reuse_deleted_design_paths(self):
         window = self.make_window()
@@ -1467,28 +1725,6 @@ class TestDesignWorkspace(unittest.TestCase):
                  for y in range(int(box.get_y()), int(box.get_y() + box.get_height()))]
         self.assertGreaterEqual(max(appearance.contrast(spot, fill) for spot in spots), 4.5, 'the tick reads')
 
-    def test_the_zoom_slider_and_percentage_agree_and_center_keeps_the_zoom(self):
-        win = self.make_window()
-        win.set_default_size(1200, 800)
-        win.present()
-        win.on_edit_template()
-        design = win.design
-        context = gui.GLib.MainContext.default()
-        for _ in range(200):
-            context.iteration(False)
-        level = design.zoom_readout
-        design.canvas.zoom_by(2)
-        percent = level.percent()
-        # The slider sits on a log scale: log10 of the percentage shown beside it.
-        self.assertAlmostEqual(level.scale.get_value(), math.log10(percent), places=2)
-        level.scale.set_value(math.log10(percent * 2))
-        self.assertAlmostEqual(level.percent() / percent, 2, delta=0.05)
-        before = level.percent()
-        design.canvas.pan = (37.0, -12.0)
-        design.canvas.center_page()
-        self.assertEqual(level.percent(), before, 'Center keeps the zoom')
-        self.assertNotEqual(design.canvas.pan, (37.0, -12.0))
-
     def test_add_shape_works_with_the_default_select_tool(self):
         from cutline import editor_model
 
@@ -1607,7 +1843,6 @@ class TestDesignWorkspace(unittest.TestCase):
             self.assertTrue(any('saved for the Cameo 5' in call.args[0] for call in toast.call_args_list))
             win.edit_in_design()
             self.assertEqual(win.design.project.layers, project.layers, 'Edit in Design opens the packaged design')
-            win.design.confirm_discard = lambda then: then()
             win.design.open_path(package)
             self.assertEqual(win.design.project.layers, project.layers, "Design's Open takes a .2mf")
 
@@ -1739,6 +1974,28 @@ class TestDesignWorkspace(unittest.TestCase):
                 win.on_save_package()
             self.assertIn('Open a Studio3', toast.call_args.args[0])
 
+    def test_presets_chosen_after_a_send_has_started_are_not_imported(self):
+        win = self.make_window()
+        with mock.patch.object(gui.Gtk, "FileDialog") as dialog, \
+             mock.patch.object(gui.preset_files, "import_file") as import_file:
+            win.on_import_presets()
+            done = dialog.return_value.open.call_args.args[2]
+            dialog.return_value.open_finish.return_value.get_path.return_value = "/tmp/presets.json"
+            win._sending = True
+            done(dialog.return_value, mock.Mock())
+            import_file.assert_not_called()
+            win._sending = False
+            import_file.side_effect = ValueError("not a preset file")
+            done(dialog.return_value, mock.Mock())
+            import_file.assert_called_once()
+
+    def test_kerf_corners_that_cannot_be_saved_are_reported(self):
+        win = self.make_window()
+        with mock.patch.object(config, "save_kerf_corners", side_effect=OSError("disk full")), \
+             mock.patch.object(win, "toast") as toast:
+            win.on_kerf_corners()
+        toast.assert_called_once_with("Kerf corner settings were not saved: disk full")
+
     def test_a_running_job_locks_the_material_and_its_library(self):
         win = self.make_window()
         with tempfile.TemporaryDirectory() as folder, \
@@ -1810,6 +2067,17 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIsNone(win.imported)
         self.assertEqual(win.r_layout_preset.get_selected(), 0)
         self.assertTrue(win.r_card.get_sensitive())
+
+    def test_a_page_too_long_to_save_is_reported_when_it_opens_in_design(self):
+        win = self.make_window()
+        for height, reported in ((900, False), (1200, True)):
+            shape = editor_model.Shape("Rectangle", 60, 60)
+            win.job = job.build(imported=editor_model.Project(300, height, (shape,)).artwork(),
+                                use_document_page=True, registration=False)
+            from cutline.editor import DesignWorkspace
+            with mock.patch.object(DesignWorkspace, "show_message") as shown:
+                win.on_edit_template(replace_design=True)
+            self.assertEqual(any("cannot be saved" in str(call) for call in shown.call_args_list), reported)
 
     def test_generated_cards_open_in_design_as_named_cards(self):
         win = self.make_window()
@@ -2356,6 +2624,45 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(design.project.shapes[0].shadow, ())
         self.assertFalse(design.shadow_x.get_parent().get_visible())
 
+    def test_a_sketch_fill_is_set_drawn_and_cleared(self):
+        import cairo
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, (
+            editor_model.Shape('Rectangle', 10, 10, 20, 20), editor_model.Shape('Line', 60, 10, 20, 20))))
+        design.refresh_objects((1,))
+        self.assertFalse(design.sketch_check.get_sensitive(), 'a line has no inside')
+        design.refresh_objects((0,))
+        self.assertFalse(design.sketch_pattern_row.get_visible(), 'settings hide while it is off')
+        design.sketch_check.set_active(True)
+        self.assertEqual(design.project.shapes[0].sketch, (2.0, 45, False, True))
+        self.assertTrue(design.sketch_pattern_row.get_visible())
+        design.sketch_spacing.set_value(4)
+        design.sketch_angle.set_value(0)
+        design.sketch_pattern.set_selected(1)
+        design.sketch_outline.set_active(False)
+        self.assertEqual(design.project.shapes[0].sketch, (4, 0, True, False))
+        self.assertEqual(len(design.project.artwork().paths), 11)
+        with mock.patch.object(editor_model, 'sketch_lines', wraps=editor_model.sketch_lines) as lines:
+            surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 300)
+            design.canvas.draw(design.canvas, cairo.Context(surface), 400, 300)
+        lines.assert_called_once()
+        design.change_history(design.history.undo)
+        self.assertEqual(design.project.shapes[0].sketch, (4, 0, True, True))
+        design.refresh_objects((0,))
+        design.sketch_pattern.set_selected(2)
+        self.assertEqual(design.project.shapes[0].sketch, ('stipple', 20, 0.8, True))
+        self.assertTrue(design.stipple_density.get_parent().get_visible())
+        self.assertFalse(design.sketch_spacing.get_parent().get_visible())
+        design.stipple_size.set_value(1.2)
+        self.assertEqual(design.project.shapes[0].sketch, ('stipple', 20, 1.2, True))
+        design.canvas.draw(design.canvas, cairo.Context(surface), 400, 300)
+        design.refresh_objects((0,))
+        design.sketch_check.set_active(False)
+        self.assertEqual(design.project.shapes[0].sketch, ())
+        self.assertFalse(design.sketch_outline.get_visible())
+
     def test_gradient_and_pattern_fills_from_line_and_fill(self):
         import cairo
         win = self.make_window()
@@ -2428,6 +2735,76 @@ class TestDesignWorkspace(unittest.TestCase):
             saved = win.save_debug_log(out)
             self.assertEqual(saved, out)
             self.assertIn('Frontend: gtk', out.read_text(encoding='utf-8'))
+
+    def test_a_section_heading_folds_its_section_and_the_next_window_keeps_it(self):
+        from cutline import gtk_controls
+        Gtk = gui.Gtk
+        states = getattr(gtk_controls, 'SECTION_STATE', {})
+        states.clear()
+        self.addCleanup(states.clear)
+
+        def heading(field):
+            found = field.get_ancestor(Gtk.Expander)
+            self.assertIsNotNone(found, 'the heading does not fold')
+            self.assertTrue(found.get_focusable())
+            return found
+
+        def height(widget):
+            return widget.measure(Gtk.Orientation.VERTICAL, 300)[1]
+
+        def wheel_guarded(field):
+            return any(isinstance(item, Gtk.EventControllerScroll)
+                       and item.get_propagation_phase() == Gtk.PropagationPhase.CAPTURE
+                       for item in field.observe_controllers())
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        rounded = editor_model.Shape('Rounded rectangle', 20, 20, 40, 30, radius=3)
+        design.commit((rounded, replace(rounded, kind='Rectangle', radius=0)), (1,))
+        column = design.panel_scrolls['line'].get_child()
+        action, line = heading(design.action), heading(design.line_style)
+        tall = height(column)
+        self.assertFalse(design.prop_radius.get_parent().get_visible())
+        action.activate()   # what Enter and Space do
+        self.assertFalse(design.action.is_ancestor(design.dock))
+        self.assertTrue(design.line_style.is_ancestor(design.dock))
+        self.assertLess(height(column), tall)
+        design.set_selection((0,))
+        self.assertFalse(design.prop_radius.is_ancestor(design.dock), 'a new selection unfolded the section')
+        action.activate()
+        self.assertTrue(design.prop_radius.is_ancestor(design.dock))
+        self.assertTrue(design.prop_radius.get_parent().get_visible())
+        design.set_selection((1,))
+        self.assertFalse(design.prop_radius.get_parent().get_visible())
+        self.assertEqual(height(column), tall)
+
+        cut = heading(line.get_parent())
+        line.activate()
+        cut.activate()
+        self.assertFalse(line.is_ancestor(design.dock))
+        design.set_selection(())
+        self.assertFalse(design.panel_sections['line'].get_visible())
+        design.set_selection((0,))
+        self.assertTrue(design.panel_sections['line'].get_visible())
+        self.assertFalse(line.is_ancestor(design.dock))
+        later = self.make_window()
+        later.on_edit_template()
+        self.assertFalse(later.design.line_width.is_ancestor(later.design.dock), 'a new window lost the fold')
+        self.assertTrue(wheel_guarded(later.design.line_width), 'the wheel changes a value in a section built folded')
+        design.open_panel('line')
+        self.assertTrue(line.is_ancestor(design.dock), 'a panel opened by name stayed folded')
+        # A panel whose controls are all under one heading would open from its menu empty.
+        for key, scroll in design.panel_scrolls.items():
+            column, children = scroll.get_child(), []
+            if isinstance(column, Gtk.Viewport):
+                column = column.get_child()
+            child = column.get_first_child()
+            while child is not None:
+                children.append(child)
+                child = child.get_next_sibling()
+            sections = [child for child in children if isinstance(child, gtk_controls.Section)]
+            self.assertFalse(len(sections) == 1 and len(children) == 1, f'{key} folds away whole')
 
     def test_advanced_transform_matches_studio_and_qt(self):
         from cutline import transforms
@@ -2621,7 +2998,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertGreater(len(design.project.shapes), before)
         self.assertIsNone(design.trace_area)
 
-    def test_export_studio3_writes_the_design_and_refuses_score_by_name(self):
+    def test_export_studio3_writes_the_design_and_refuses_objects_off_the_page_by_name(self):
         from cutline import importer
         win = self.make_window()
         win.on_edit_template()
@@ -2635,12 +3012,151 @@ class TestDesignWorkspace(unittest.TestCase):
                 actions.activate_action('export-studio3', None)
             self.assertEqual(len(importer.load(target).paths), 1)
         design.history = editor_model.History(editor_model.Project(279.4, 215.9, (
-            editor_model.Shape('Ellipse', 20, 20, 40, 30, action='Score'),)))
+            editor_model.Shape('Ellipse', -20, 20, 40, 30),)))
         with mock.patch.object(design, 'file_dialog') as dialog, \
                 mock.patch.object(design, 'show_message') as message:
             actions.activate_action('export-studio3', None)
         dialog.assert_not_called()
-        self.assertIn('Score', message.call_args.args[0])
+        self.assertIn('above or left of the page', message.call_args.args[0])
+
+    def tile_poster(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.history = editor_model.History(editor_model.Project(500, 400, (
+            editor_model.Shape('Rectangle', 20, 20, 440, 350, fill='#cfe3f5'),
+            editor_model.Shape('Ellipse', 60, 60, 200, 150))))
+        dialog = design.open_tiles()
+        self.addCleanup(dialog.destroy)
+        return win, design, dialog
+
+    @staticmethod
+    def run_until(done):
+        """Turn the main loop until done(), for at most 20 seconds."""
+        context, end = gui.GLib.MainContext.default(), time.monotonic() + 20
+        while not done() and time.monotonic() < end:
+            context.iteration(False)
+            time.sleep(0.002)
+
+    def test_tile_design_previews_and_opens_every_sheet_in_send(self):
+        import cairo
+        win, design, dialog = self.tile_poster()
+        self.assertTrue(dialog.registration.get_active(), 'a design that prints starts with marks')
+        count = len(dialog.plan.sheets)
+        self.assertEqual(dialog.show_names.get_n_items(), count + 1)
+
+        def drawn():
+            surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 300)
+            dialog.preview.draw(dialog.preview, cairo.Context(surface), 400, 300)
+            return bytes(surface.get_data())
+
+        whole = drawn()
+        dialog.show_sheet.set_selected(2)
+        self.assertNotEqual(drawn(), whole)
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder, 'poster.zip')
+            with mock.patch.object(design, 'file_dialog', side_effect=lambda _title, write, **_: write(target)):
+                dialog.export_button.emit('clicked')
+            self.run_until(lambda: not design.exporting_stickers)
+            self.assertIn(f'{count} sheets', design.status.get_text())
+            self.assertEqual(len(win.pdf_bundle.rows), count)
+            first = win.imported.paths
+            win.r_sheet_page.set_value(2)
+            self.assertEqual(win.imported.paths, win.pdf_bundle.artwork(win.pdf_bundle.rows[1]).paths)
+            self.assertNotEqual(win.imported.paths, first)
+            self.assertIn('row 1, column 2', win.sheet_row.get_subtitle())
+            win.on_edit_template()
+            win.send_from_design()
+            self.assertEqual(len(win.pdf_bundle.rows), count, 'going back to Send keeps the tiled file')
+            self.assertEqual(win.r_sheet_page.get_value(), 2)
+
+    def test_tile_design_settings_plan_again_and_save_cut_files(self):
+        _win, design, dialog = self.tile_poster()
+        before = len(dialog.plan.sheets)
+        dialog.size_box.set_selected(dialog.size_names.index('Cameo Pro 24 × 24 in'))
+        self.assertEqual((dialog.options.width, dialog.options.height), (609.6, 609.6))
+        self.assertLess(len(dialog.plan.sheets), before)
+        dialog.registration.set_active(False)
+        self.assertIsNone(dialog.plan.marks)
+        self.assertTrue(dialog.margin.get_sensitive())
+        dialog.width_box.set_value(60)
+        dialog.height_box.set_value(60)
+        dialog.overlap.set_value(50)   # all of the room on the sheet
+        self.assertIsNone(dialog.plan)
+        self.assertFalse(dialog.export_button.get_sensitive())
+        dialog.size_box.set_selected(0)
+        count = len(dialog.plan.sheets)
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(design, 'folder_dialog', side_effect=lambda _title, write, **_: write(Path(folder))):
+                dialog.export_button.emit('clicked')
+            self.run_until(lambda: 'Saving' not in design.status.get_text())
+            self.assertEqual(len(list(Path(folder).glob('*/*.scc-template'))), count)
+
+    def test_matrix_copy_repeats_the_job_and_gives_it_back(self):
+        from cutline import matrix_copy
+        win = self.make_window()
+        self.assertFalse(win.matrix_copy_action.get_enabled(), 'the card layout has nothing to copy')
+        self.assertIsNone(win.open_matrix_copy())
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 40),))
+        win.set_artwork(project.artwork('Cut'), 'part.svg')
+        self.assertTrue(win.matrix_copy_action.get_enabled())
+        self.assertTrue(win.r_register.get_active())
+        win.r_skip.set_text('0')
+
+        dialog = win.open_matrix_copy()
+        self.assertTrue(dialog.marks_note.get_visible())
+        self.assertFalse(dialog.remove_button.get_visible())
+        dialog.columns.set_value(9)
+        self.assertFalse(dialog.apply_button.get_sensitive(), 'nine columns run off the sheet')
+        dialog.columns.set_value(3)
+        dialog.apply_button.emit('clicked')
+        self.assertEqual(win.job.blocked, [])
+        self.assertEqual(len(win.job.paths), 6)
+        self.assertEqual(len(win.imported.paths), 1, 'Edit in Design still opens one')
+        self.assertFalse(win.r_register.get_active())
+        self.assertIn('3 × 2', win.matrix_copy_button.get_label())
+
+        win.r_register.set_active(True)
+        self.assertIn(matrix_copy.REGISTRATION_ERROR, win.job.blocked)
+        win.r_register.set_active(False)
+
+        dialog = win.open_matrix_copy()
+        dialog.fill.set_active(True)
+        self.assertFalse(dialog.columns.get_sensitive())
+        dialog.apply_button.emit('clicked')
+        self.assertGreater(len(win.job.paths), 6)
+        win.open_matrix_copy().remove_button.emit('clicked')
+        self.assertEqual(len(win.job.paths), 1)
+        self.assertTrue(win.r_register.get_active(), 'the scan it turned off is back on')
+
+        dialog = win.open_matrix_copy()
+        dialog.fill.set_active(False)
+        dialog.columns.set_value(1)
+        dialog.rows.set_value(1)
+        dialog.apply_button.emit('clicked')
+        self.assertTrue(win.r_register.get_active(), "one copy leaves the scan on")
+        self.assertIsNone(win.matrix_copy)
+
+        win.open_matrix_copy().apply_button.emit('clicked')
+        self.assertGreater(len(win.job.paths), 1)
+        win.set_artwork(project.artwork('Cut'), 'next.svg')
+        self.assertIsNone(win.matrix_copy, 'another file is not copied unasked')
+        self.assertTrue(win.r_register.get_active())
+
+    def test_a_package_without_marks_stays_without_them_after_matrix_copy(self):
+        from cutline import twomf
+        win = self.make_window()
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 40),))
+        win.set_artwork(project.artwork('Cut'), 'part.svg')
+        win.open_matrix_copy().apply_button.emit('clicked')
+        self.assertFalse(win.r_register.get_active())
+        material = win.job.preset
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder, 'unmarked.2mf')
+            twomf.write(package, None, [material], material.name, project)
+            win.open_any_path(package)
+        self.assertFalse(win.r_register.get_active(), 'nothing is printed to scan for')
+        self.assertFalse(win.job.registration)
 
     def test_open_recent_and_save_selection(self):
         win = self.make_window()
@@ -2851,15 +3367,99 @@ class TestDesignWorkspace(unittest.TestCase):
         parts = design.text_dialog_parts
         parts['bold'].set_active(True)
         parts['italic'].set_active(True)
+        parts['underline'].set_active(True)
         parts['align'].set_selected(1)
         parts['char_spacing'].set_value(150)
         parts['line_spacing'].set_value(120)
         parts['wrap'].set_value(30)
         parts['apply'].emit('clicked')
         spec = design.project.shapes[0].text
-        self.assertEqual((spec.bold, spec.italic, spec.align), (True, True, 'center'))
+        self.assertEqual((spec.bold, spec.italic, spec.underline, spec.align), (True, True, True, 'center'))
         self.assertEqual((spec.char_spacing, spec.line_spacing, spec.wrap_mm), (150, 120, 30))
         self.assertEqual(spec.value, 'Hi there')
+
+    def test_letters_selected_in_the_text_dialog_are_styled_on_their_own(self):
+        from cutline import design_text, text_runs
+        if 'DejaVu Sans' not in design_text.installed_families():
+            self.skipTest('test font DejaVu Sans is not installed')
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        text = design_text.shape(editor_model.TextSpec('Hi you', 'DejaVu Sans', 10), 10, 10, None)
+        design.commit((text,), (0,))
+
+        def bold():
+            spec = design.project.shapes[0].text
+            return ''.join(c for c, style in zip(spec.value, text_runs.letters(spec)) if style[2])
+
+        design.text_dialog()
+        parts = design.text_dialog_parts
+        buffer = parts['value'].get_buffer()
+
+        def select(start, end):
+            buffer.select_range(buffer.get_iter_at_offset(start), buffer.get_iter_at_offset(end))
+
+        select(3, 6)
+        parts['bold'].set_active(True)
+        select(0, 2)
+        self.assertFalse(parts['bold'].get_active(), 'the controls show the selected letters')
+        buffer.place_cursor(buffer.get_end_iter())
+        buffer.insert_at_cursor('r')
+        parts['char_spacing'].set_value(120)
+        parts['apply'].emit('clicked')
+        self.assertEqual((bold(), design.project.shapes[0].text.char_spacing), ('your', 120))
+        self.assertEqual(design.project.shapes[0].text.size_mm, 10)
+        design.text_italic.set_active(True)
+        self.assertEqual(bold(), 'your', "a change to the whole text keeps the letters' styles")
+
+    def test_locked_text_refuses_the_text_panel_and_the_path_commands(self):
+        from cutline import design_text
+
+        family = design_text.installed_families()[0]
+        text = replace(design_text.shape(editor_model.TextSpec("Hi", family, 10), 30, 30), locked=True)
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        design.commit((text,), (0,))
+        before = design.project
+        design.text_bold.set_active(True)
+        self.assertEqual(design.project, before)
+        self.assertEqual(design.notice_label.get_text(), editor_model.LOCKED_MESSAGE)
+        self.assertFalse(design.text_bold.get_active(), "the panel shows the text as it is")
+        with mock.patch.object(design_text, "release_path") as release:
+            design.release_text_path()
+        release.assert_not_called()
+
+    def test_send_preview_draws_the_mark_arms_with_flat_ends_as_printed(self):
+        import cairo
+
+        win = self.make_window()
+        preview = win.preview
+        job_ = preview.job
+        self.assertTrue(job_.registration)
+        image = cairo.ImageSurface(cairo.FORMAT_RGB24, 3200, 2400)
+        cr = cairo.Context(image)
+        preview.draw_sheet(cr, 3200, 2400)   # leaves the sheet's millimetres as the user space
+        image.flush()
+        data, stride = image.get_data(), image.get_stride()
+
+        def dark(x_mm, y_mm):
+            x, y = (round(value) for value in cr.user_to_device(x_mm, y_mm))
+            blue, green, red = data[y * stride + x * 4:y * stride + x * 4 + 3]
+            return max(red, green, blue) < 90
+
+        marks = job_.marks
+        step = marks.thickness_mm * 0.3   # inside a round cap (half a line), past a flat end
+        for ell in marks.ells:
+            for x1, y1, x2, y2 in ell.arms():
+                # The arm's free end: the one away from the corner, where the other arm does not cross.
+                if math.hypot(x1 - ell.corner_x, y1 - ell.corner_y) > math.hypot(x2 - ell.corner_x, y2 - ell.corner_y):
+                    x1, y1, x2, y2 = x2, y2, x1, y1
+                length = math.hypot(x2 - x1, y2 - y1)
+                ux, uy = (x2 - x1) / length, (y2 - y1) / length
+                with self.subTest(arm=(x1, y1, x2, y2)):
+                    self.assertTrue(dark(x2 - ux * step, y2 - uy * step), 'the arm is drawn up to its end')
+                    self.assertFalse(dark(x2 + ux * step, y2 + uy * step), 'and stops there: no cap past it')
 
     def test_text_can_be_set_on_a_path_and_released(self):
         from cutline import design_text
@@ -2993,6 +3593,53 @@ class TestDesignWorkspace(unittest.TestCase):
         design.nest_button.emit('clicked')
         self.assertTrue(all(shape in design.project.shapes for shape in moved), 'Nest placed what it previewed')
         design.open_panel('transform')   # another tab: Nest is off view
+
+    def test_warp_applies_what_it_previewed_as_one_undo_step(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 60, 10), editor_model.Shape('Ellipse', 100, 40, 20, 20))
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects((0, 1))
+        design.open_panel('warp')
+        first = design.preview()
+        self.assertEqual(len(first), 2)
+        design.warp_style.set_selected(5)
+        design.warp_amount.set_value(-80)
+        moved = design.preview()
+        self.assertNotEqual(moved, first)
+        self.assertEqual(design.project.shapes, shapes, 'a preview never enters the design')
+        design.warp_button.emit('clicked')
+        self.assertEqual(design.project.shapes, moved)
+        self.assertEqual(design.preview(), (), 'no preview right after Apply')
+        design.history.undo()
+        self.assertEqual(design.project.shapes, shapes)
+
+    def test_rhinestones_apply_what_they_previewed_as_one_undo_step(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 60, 40),)
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects(())
+        design.open_panel('rhinestone')
+        self.assertFalse(design.stone_button.get_sensitive())
+        design.refresh_objects((0,))
+        self.assertTrue(design.stone_button.get_sensitive())
+        first = design.preview()
+        self.assertTrue(first)
+        design.stone_size.set_selected(4)
+        self.assertEqual(design.stone_hole.get_value(), 4.5, 'the hole follows the stone size')
+        design.stone_place.set_selected(1)
+        shown = design.preview()
+        self.assertNotEqual(shown, first)
+        self.assertEqual(design.project.shapes, shapes, 'a preview never enters the design')
+        design.stone_button.emit('clicked')
+        self.assertEqual(design.project.shapes, shown)
+        self.assertEqual(design.preview(), (), 'no preview right after Add Stones')
+        self.assertIn(f'{len(shown[1].contours)} SS16', design.stone_summary.get_label())
+        design.history.undo()
+        self.assertEqual(design.project.shapes, shapes)
 
     def test_undo_and_redo_follow_shift_whatever_caps_lock_does(self):
         from gi.repository import Gdk
@@ -3521,37 +4168,6 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertGreaterEqual(win.r_depth.get_width_chars(), len(win.r_depth.get_text()))
         self.assertIsNone(win.job.settings.depth)
 
-    def test_send_preview_draws_the_mark_arms_with_flat_ends_as_printed(self):
-        import cairo
-
-        win = self.make_window()
-        preview = win.preview
-        job_ = preview.job
-        self.assertTrue(job_.registration)
-        image = cairo.ImageSurface(cairo.FORMAT_RGB24, 3200, 2400)
-        cr = cairo.Context(image)
-        preview.draw_sheet(cr, 3200, 2400)   # leaves the sheet's millimetres as the user space
-        image.flush()
-        data, stride = image.get_data(), image.get_stride()
-
-        def dark(x_mm, y_mm):
-            x, y = (round(value) for value in cr.user_to_device(x_mm, y_mm))
-            blue, green, red = data[y * stride + x * 4:y * stride + x * 4 + 3]
-            return max(red, green, blue) < 90
-
-        marks = job_.marks
-        step = marks.thickness_mm * 0.3   # inside a round cap (half a line), past a flat end
-        for ell in marks.ells:
-            for x1, y1, x2, y2 in ell.arms():
-                # The arm's free end: the one away from the corner, where the other arm does not cross.
-                if math.hypot(x1 - ell.corner_x, y1 - ell.corner_y) > math.hypot(x2 - ell.corner_x, y2 - ell.corner_y):
-                    x1, y1, x2, y2 = x2, y2, x1, y1
-                length = math.hypot(x2 - x1, y2 - y1)
-                ux, uy = (x2 - x1) / length, (y2 - y1) / length
-                with self.subTest(arm=(x1, y1, x2, y2)):
-                    self.assertTrue(dark(x2 - ux * step, y2 - uy * step), 'the arm is drawn up to its end')
-                    self.assertFalse(dark(x2 + ux * step, y2 + uy * step), 'and stops there: no cap past it')
-
     def test_workspace_menus_open_send_settings_and_run_design_commands(self):
         import cairo
 
@@ -3602,7 +4218,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(win.use_generated.get_sensitive())
         rows = [dict(sheet=n, frontPage=n, svg=f"sheet-{n}.svg") for n in (1, 2)]
         drawing = Project(279.4, 215.9, (Shape("Rectangle", 40, 40),)).artwork("Cut")
-        matched = mock.Mock(rows=rows, layout={"sheet": "Letter", "portrait": False})
+        matched = mock.Mock(rows=rows, first_cut=0, layout={"sheet": "Letter", "portrait": False})
         matched.mat_placement.return_value = "Load the print face-up."
         matched.artwork.side_effect = [drawing, gui.bundle.BundleError("Unreadable SVG"), drawing]
         with mock.patch.object(gui.bundle, "load", return_value=matched), \
@@ -3908,14 +4524,11 @@ class TestDesignWorkspace(unittest.TestCase):
                 self.assertEqual(len(design.project.shapes), 1)
                 self.assertAlmostEqual(design.project.shapes[0].x, 50)
                 self.assertEqual(len(design.history.past), 1)
-                with mock.patch.object(design, 'confirm_discard') as confirm:
-                    design.view.activate_action('design.open', None)
-                    picker = win.get_visible_dialog()
-                    picker.get_extra_child().set_value(2)
-                    picker.emit('response', 'open')
-                    picker.force_close()
-                    self.assertEqual(len(design.history.past), 1)
-                    confirm.call_args.args[0]()
+                design.view.activate_action('design.open', None)
+                picker = win.get_visible_dialog()
+                picker.get_extra_child().set_value(2)
+                picker.emit('response', 'open')
+                picker.force_close()
                 self.assertAlmostEqual(design.project.width, 215.9)
                 self.assertAlmostEqual(design.project.shapes[0].x, 50)
                 self.assertFalse(design.history.past)
@@ -4572,6 +5185,30 @@ class TestDesignWorkspace(unittest.TestCase):
             _, _, fitted = canvas.viewport(700, 450)
             self.assertEqual(design.zoom_readout.get_label(), f'{round(fitted * 25.4 / 96 * 100)}%')
         self.assertEqual((canvas.pan, canvas.zoom), ((0, 0), 1))
+
+    def test_the_zoom_slider_follows_the_zoom_and_center_puts_the_page_in_the_middle(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        canvas, slider = design.canvas, design.zoom_slider
+        center = design.zoom_readout.get_parent().center_button
+        with mock.patch.object(canvas, 'get_width', return_value=700), \
+             mock.patch.object(canvas, 'get_height', return_value=450):
+            canvas.zoom_by(1.25)
+            self.assertAlmostEqual(slider.get_value(), math.log10(1.25))
+            slider.set_value(math.log10(2.5))
+            self.assertAlmostEqual(canvas.zoom, 2.5)
+            for past, limit in ((-9, 0.25), (9, 8)):
+                slider.set_value(past)
+                self.assertAlmostEqual(canvas.zoom, limit)
+                scale = canvas.viewport(700, 450)[2]
+                self.assertEqual(design.zoom_readout.get_label(), f'{round(scale * 25.4 / 96 * 100)}%')
+                canvas.pan = (37, -12)
+                center.emit('clicked')
+                self.assertAlmostEqual(canvas.zoom, limit)
+                x, y, scale = canvas.viewport(700, 450)
+                self.assertAlmostEqual(x + design.project.width * scale / 2, (700 + canvas.RULER_BAND) / 2)
+                self.assertAlmostEqual(y + design.project.height * scale / 2, (450 + canvas.RULER_BAND) / 2)
 
     def test_sheet_measurement_survives_blade_edits_but_not_registration_changes(self):
         win = self.make_window()
@@ -5614,6 +6251,48 @@ class TestDesignWorkspace(unittest.TestCase):
         win.lock_bundle_layout(False)
         self.assertTrue(win.r_pattern.get_sensitive())
 
+    def test_a_plain_design_after_a_print_and_cut_file_does_not_use_its_marks(self):
+        from cutline.editor_model import Project, Shape
+
+        win = self.make_window()
+        exported = Project(279.4, 215.9, (Shape("Rectangle", 40, 40),))
+        matched = mock.Mock(rows=[dict(sheet=1, frontPage=1, svg="sheet-1.svg")], first_cut=0,
+                            layout={"sheet": "Letter", "portrait": False})
+        matched.mat_placement.return_value = "Load the print face-up."
+        matched.artwork.return_value = exported.artwork("Cut")
+        win.on_edit_template()
+        with mock.patch.object(gui.bundle, "load", return_value=matched), \
+             mock.patch.object(win, "measure_sheet"):
+            self.assertTrue(win.open_exported_bundle(Path("project.zip"), exported))
+        win.on_edit_template()
+        win.design.replace_document(Project(150, 150, (Shape("Rectangle", 40, 40),)))
+        win.send_from_design()
+        self.assertIsNone(win.pdf_bundle)
+        self.assertFalse(win.job.registration)
+        self.assertEqual((win.job.grid.sheet_w_mm, win.job.grid.sheet_h_mm), (150, 150))
+
+    def test_the_job_matches_the_window_after_a_change_made_during_a_cut(self):
+        from cutline.editor_model import Shape
+
+        win = self.make_window()
+        win.on_edit_template()
+        win.active_job, win._sending = win.job, True
+        win.lock_job_controls(True)
+        material = [c for c in win.palette_commands() if c.category == "Material"][7]
+        self.assertNotIn(win._text(win.r_preset), material.label)
+        material.callback()
+        win.design.commit((*win.design.project.shapes, Shape("Rectangle", 40, 40)), ())
+        running = win.active_job
+        win.send_from_design()
+        self.assertIs(win.active_job, running)
+        self.assertIsNone(win.imported, "the running job keeps its artwork")
+        win.release_job()
+        self.assertEqual(win.job.settings.force, int(win.r_force.get_value()))
+        win.send_from_design()
+        self.assertIsNotNone(win.imported)
+        self.assertEqual(len(win.job.paths), len(win.imported.paths))
+        self.assertEqual(win.job.preset.name, win._text(win.r_preset))
+
     def test_a_job_without_steps_is_refused_without_claiming_the_window(self):
         win = self.make_window()
         win.r_register.set_active(False)
@@ -6073,7 +6752,8 @@ class TestDesignWorkspace(unittest.TestCase):
         # Properties | Layers | Send on top; every former window is a tab in the strip below, in order.
         self.assertEqual(design.dock_top.keys, ['properties', 'layers', 'send'])
         self.assertEqual(design.dock_tabs.keys,
-                         ['page', 'grid', 'transform', 'replicate', 'modify', 'offset', 'trace', 'nesting'])
+                         ['page', 'grid', 'transform', 'replicate', 'modify', 'offset', 'warp', 'rhinestone',
+                          'trace', 'nesting'])
         for key in design.dock_tabs.keys:
             self.assertEqual(design.dock_tabs.get_tab_label(design.panel_tabs[key]).get_tooltip_text(),
                              design.dock_tabs.titles[key])
@@ -6322,56 +7002,50 @@ class TestDesignWorkspace(unittest.TestCase):
         third.select('recent:1')
         third.create()
         self.assertEqual([page.name for page in new_document.recent_pages()], ['Banner', 'Portrait 8 × 12 in'])
-        # A changed design asks before it is replaced.
+        # A changed design stays open, and the new one gets a tab of its own.
         design.commit((editor_model.Shape('Rectangle', 20, 20, 40, 30),), (0,))
+        changed = design.document
         fourth = design.new_project(None)
         fourth.select('sheet:A4')
         fourth.name.set_text('Kept')
-        asked = []
-        with mock.patch.object(gui.Adw.AlertDialog, 'present', lambda alert, _parent: asked.append(alert)):
+        with mock.patch.object(gui.Adw.AlertDialog, 'present') as asked:
             fourth.create()
-            self.assertEqual(len(asked), 1)
-            self.assertTrue(design.project.shapes)
-            # Cancel keeps the design and goes back to the dialog with its choices.
-            asked[0].emit('response', 'cancel')
-            self.assertTrue(design.project.shapes)
-            self.assertTrue(fourth.get_visible(), 'the dialog is back')
-            self.assertEqual((fourth.current_preset().key, fourth.details.name), ('sheet:A4', 'Kept'))
-            fourth.create()
-            asked[1].emit('response', 'discard')
+        asked.assert_not_called()
         self.assertFalse(fourth.get_visible())
-        self.assertEqual((design.project.width, design.project.height, design.source_name), (210, 297, 'Kept'))
-
-    def test_new_document_answered_save_closes_the_dialog_before_the_save_runs(self):
-        win = self.make_window()
-        win.on_edit_template(blank=True)
-        design = win.design
-        design.commit((editor_model.Shape('Rectangle', 20, 20, 40, 30),), (0,))
-        dialog = design.new_project(None)
-        dialog.select('sheet:A4')
-        dialog.name.set_text('Kept')
-        asked = []
-        # Save answered, then the file chooser cancelled (or the save failed): the save never
-        # calls its continuation.
-        with mock.patch.object(gui.Adw.AlertDialog, 'present', lambda alert, _parent: asked.append(alert)), \
-                mock.patch.object(design, 'save') as save:
-            dialog.create()
-            asked[0].emit('response', 'save')
-        save.assert_called_once()
-        # Closed for good, not left hidden and not shown beside the save's file chooser, where a
-        # second Create could put the blank page under the save.
-        self.assertFalse(dialog.get_visible())
         self.assertIsNone(design.new_document_dialog)
-        self.assertTrue(design.project.shapes)
-        # New Document opens a fresh dialog if the save was cancelled.
-        again = design.new_document()
-        self.assertIsNot(again, dialog)
-        self.assertTrue(again.get_visible())
-        again.close()
-        design.new_document_dialog = None
-        # A save that completes makes the page.
-        save.call_args.kwargs['continuation']()
         self.assertEqual((design.project.width, design.project.height, design.source_name), (210, 297, 'Kept'))
+        self.assertIn(changed, design.designs)
+        self.assertTrue(changed.history.current.shapes)
+
+    def test_a_send_setting_keeps_the_focus_while_the_design_is_drawn_again(self):
+        win = self.make_window()
+        win.present()
+        win.stack.set_visible_child_name('layout')
+        self.assertTrue(win.send_open)
+        win.r_radius.grab_focus()
+        before, project = win.get_focus(), win.design.project
+        win.r_radius.set_value(win.r_radius.get_value() + 1)
+        self.assertNotEqual(win.design.project, project)
+        self.assertIs(win.get_focus(), before)
+
+    def test_choosing_another_tab_shows_its_design_and_send_takes_that_one(self):
+        win = self.make_window()
+        design = win.design
+        shapes = [editor_model.Shape('Rectangle', 20, 20, 40, 30), editor_model.Shape('Ellipse', 20, 20, 40, 30)]
+        for name, shape in zip(('first', 'second'), shapes):
+            design.open_document(editor_model.Project(200, 200, (shape,)), None, name)
+        first, second = design.designs
+        self.assertTrue(win.open_send_workspace())
+        self.assertEqual((win.source_name, win.reviewed_document), ('second', second))
+        design.show_design(first)
+        self.assertFalse(win.send_open)
+        self.assertTrue(win.open_send_workspace())
+        self.assertEqual((win.source_name, win.reviewed_document), ('first', first))
+        # Equal designs are still two designs.
+        design.open_document(editor_model.Project(200, 200, (shapes[0],)), None, 'copy')
+        self.assertFalse(win.send_open)
+        self.assertTrue(win.open_send_workspace())
+        self.assertEqual(win.source_name, 'copy')
 
     def test_new_document_card_layouts_make_the_marks_their_sheets_print(self):
         from cutline import layout_presets, new_document
@@ -7102,9 +7776,9 @@ class TestOpenDialogs(unittest.TestCase):
         filters = dialog.return_value.set_filters.call_args.args[0]
         self.assertEqual(filters.get_n_items(), 1)
         filt = filters.get_item(0)
-        self.assertEqual(filt.get_name(), 'Cut templates (SVG, DXF, Studio3, 2MF, StencilCraft)')
-        for name, accepted in (('tokens.svg', True), ('TOKENS.SVG', True), ('pack.2MF', True),
-                               ('rosette.StencilCraft', True), ('notes.txt', False)):
+        self.assertEqual(filt.get_name(), 'Cut templates (SVG, DXF, GSD, Studio3, 2MF, StencilCraft, embroidery)')
+        for name, accepted in (('tokens.svg', True), ('TOKENS.SVG', True), ('pack.2MF', True), ('CARD.GSD', True),
+                               ('rosette.StencilCraft', True), ('rose.PES', True), ('notes.txt', False)):
             entry = gui.Gio.FileInfo()
             entry.set_display_name(name)
             self.assertEqual(filt.match(entry), accepted)
@@ -7250,8 +7924,7 @@ class TestSheetRequestGuard(unittest.TestCase):
     def test_current_result_updates_artwork_and_measurement(self):
         token = object()
         window = self.make_window(token)
-        report = mock.Mock(marks=[], found=[], page_w_mm=279.4, page_h_mm=215.9)
-        report.diagnosis.return_value = 'marks are where the template expects them'
+        report = gui.sheet_mod.SheetReport("print.pdf", 1, 279.4, 215.9, 200, [])
         gui.Window._sheet_done(window, report, [], b'png', token)
         self.assertIs(window.sheet_report, report)
         window.preview.set_pdf.assert_called_once_with(b'png', 279.4, 215.9)

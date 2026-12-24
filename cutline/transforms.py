@@ -13,7 +13,7 @@ import ctypes
 import math
 from dataclasses import replace
 
-from . import _native, editor_model as model, path_edit, template
+from . import _native, editor_model as model, matrix_copy, path_edit, template
 
 SIDES = ("left", "right", "above", "below")
 
@@ -167,8 +167,7 @@ def fill_page(shapes, indices, area, gap=0.0):
     with the original moved into the first place."""
     box = _box(shapes, indices)
     ax, ay, aw, ah = area
-    columns = int((aw + gap + 1e-9) // (box.w + gap)) if box.w + gap > 0 else 0
-    rows = int((ah + gap + 1e-9) // (box.h + gap)) if box.h + gap > 0 else 0
+    columns, rows = matrix_copy.fits(aw, box.w, gap), matrix_copy.fits(ah, box.h, gap)
     if columns < 1 or rows < 1:
         raise ValueError("The selection is larger than the cutting area.")
     moved = model.move(shapes, indices, ax - box.x, ay - box.y)
@@ -189,7 +188,10 @@ def along_path(shapes, indices, path_index, count, *, rotate=True):
     carried = [i for i in indices if i != path_index]
     if not carried:
         raise ValueError("Select the object to place, then the path to place it on.")
-    line = shapes[path_index].paths()[0]
+    lines = shapes[path_index].paths()
+    if not lines:
+        raise ValueError("Trace the image before placing objects along its outline.")
+    line = lines[0]
     points = list(line.points) + ([line.points[0]] if line.closed else [])
     lengths = [0.0]
     for a, b in zip(points, points[1:]):

@@ -412,37 +412,30 @@ class TestTemplateChecks(unittest.TestCase):
                 sd._Template(path)
 
 
-class BatchedGeometry(unittest.TestCase):
-    def test_fast_geometry_matches_per_value(self):
-        from cutline import studio3_document as doc
-        from cutline.studio3_paths import Outline, Vertex
-        shape = (Outline("Path", True, (Vertex((1.5, 2.5), (0.25, -1.0), None), Vertex((3.0, 0.0), None, (2.0, 1.0)),
-                                        Vertex((4.0, 5.5), (1.0, 1.0), (-1.0, 0.5)))),
-                 Outline("Path", False, (Vertex((0.0, 0.0), None, None), Vertex((9.0, 8.0), None, None))))
-        self.assertEqual(doc._local_geometry_fast(shape), doc._local_geometry_slow(shape))
+def local_geometry(shape):
+    """A shape's own geometry block, built one value at a time."""
+    def block(body):
+        return b"\x01" + struct.pack("<I", 4 + len(body)) + body
 
-    def test_native_packing_bounds_and_transforms_match_reference(self):
+    def handle(h):
+        return b"\x00" if h is None else b"\x01" + struct.pack("<2f", h[0], -h[1])
+
+    subs = b"".join(block(struct.pack("<Bi", sp.closed, len(sp.vertices) - 1) + b"".join(
+        block(struct.pack("<2f", v.point[0], -v.point[1]) + handle(v.incoming) + handle(v.outgoing) + bytes(3))
+        for v in sp.vertices)) for sp in shape)
+    return block(struct.pack("<i", len(shape) - 1) + subs)
+
+
+class NativeGeometry(unittest.TestCase):
+    def test_packing_and_transforms_match_the_reference(self):
         from cutline.studio3_paths import encode_path
 
-        for shape in SHAPES:
-            with self.subTest(shape=len(shape)):
-                self.assertEqual(W._local_geometry_fast(shape), W._local_geometry_slow(shape))
-                self.assertEqual(W._page_path(shape), encode_path(shape))
-                ref_box = D.bounds(W._plain([shape]))
-                self.assertEqual(W._bounds(shape), ref_box)
-                x0, y0, x1, y1 = ref_box
-                ref_xf = (struct.pack("<9f", 1, 0, 0, 0, -1, 0, 0, 0, 1)
-                          + struct.pack("<6f", (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, 0, 0, -(y1 - y0) / 2))
-                self.assertEqual(W._transform(shape), ref_xf)
-
-        # Root bbox matches studio3_derived.root_bbox for both populated and empty cut lists
-        for cut_shapes in (SHAPES, []):
-            buf = bytearray(W.ROOT_OBJ + D.ROOT_BBOX_OFFSET + 60)
-            W._root_bbox(buf, cut_shapes)
-            got = bytes(buf[W.ROOT_OBJ + D.ROOT_BBOX_OFFSET:W.ROOT_OBJ + D.ROOT_BBOX_OFFSET + 60])
-            self.assertEqual(got, D.root_bbox(W._plain(cut_shapes)))
-
-        # Float32 packing matches struct.pack and rejects non-finite / f32-overflow inputs
-        self.assertEqual(W._packed([0.0, -0.0, 1.5, -279.4]), struct.pack("<4f", 0.0, -0.0, 1.5, -279.4))
-        self.assertIsNone(W._packed([1.0, float("nan")]))
-        self.assertIsNone(W._packed([1.0, 1e39]))
+        zeros = (Sub((V(0, 0), V(9, 0.0, (1, 0), (1.0, 0.0)), V(4.0, 5.5, None, (-1.0, -0.0)))),)   # 0 and 0.0 differ
+        for shape in (*SHAPES, zeros):
+            with self.subTest(shape=shape):
+                flat, box = W._flat(shape)
+                self.assertEqual(W._local_geometry(shape, flat), local_geometry(shape))
+                self.assertEqual(W._page_path(flat), encode_path(shape))
+                x0, y0, x1, y1 = box
+                self.assertEqual(W._transform(box), struct.pack(
+                    "<15f", 1, 0, 0, 0, -1, 0, 0, 0, 1, (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, 0, 0, -(y1 - y0) / 2))

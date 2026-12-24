@@ -159,7 +159,7 @@ class LibraryDialog:
         self.category_names = [ALL]
         self.category = Gtk.DropDown.new_from_strings(self.category_names)
         self.category.update_property([Gtk.AccessibleProperty.LABEL], ['Category'])
-        self.category_signal = self.category.connect('notify::selected', lambda *_: self.refresh())
+        self.category_signal = self.category.connect('notify::selected', lambda *_: self.show_category())
         self.recycled = Gtk.CheckButton(label='Recycle Bin')
         self.recycled.set_tooltip_text('Deleted designs, until emptied.')
         self.recycled.connect('toggled', lambda *_: self.refresh())
@@ -184,7 +184,7 @@ class LibraryDialog:
         actions = Gtk.Box(spacing=6)
         self.insert_button = self.button(actions, 'Insert', self.insert, 'Add to the page.')
         self.insert_button.add_css_class('suggested-action')
-        self.open_button = self.button(actions, 'Open', self.open, 'Replace the open design.')
+        self.open_button = self.button(actions, 'Open', self.open, 'Open the design in a tab.')
         spacer = Gtk.Box(hexpand=True)
         actions.append(spacer)
         self.delete_button = self.button(actions, 'Delete', self.delete, 'Move to Recycle Bin.')
@@ -212,16 +212,20 @@ class LibraryDialog:
     def present(self):
         self.dialog.present(self.design.parent)
 
-    def refresh(self):
+    def show_category(self):
+        # GTK crashes when a drop-down is given a new list while it reports a choice: keep the list.
+        self.refresh(relist=False)
+
+    def refresh(self, *, relist=True):
         in_bin = self.recycled.get_active()
         entries = library.recycled_entries(self.directory) if in_bin else library.list_entries(self.directory)
-        categories = sorted({entry.category for entry in entries})
-        current = self.category_names[self.category.get_selected()] if self.category_names else ALL
-        self.category_names = [ALL, *categories]
-        self.category.handler_block(self.category_signal)
-        self.category.set_model(Gtk.StringList.new(self.category_names))
-        self.category.set_selected(self.category_names.index(current) if current in self.category_names else 0)
-        self.category.handler_unblock(self.category_signal)
+        if relist:
+            current = self.category_names[self.category.get_selected()] if self.category_names else ALL
+            self.category_names = [ALL, *sorted({entry.category for entry in entries})]
+            self.category.handler_block(self.category_signal)
+            self.category.set_model(Gtk.StringList.new(self.category_names))
+            self.category.set_selected(self.category_names.index(current) if current in self.category_names else 0)
+            self.category.handler_unblock(self.category_signal)
         query = self.search.get_text().strip().lower()
         chosen = self.category_names[self.category.get_selected()]
         self.shown = [entry for entry in entries
@@ -294,12 +298,8 @@ class LibraryDialog:
         project, entry = self.load(), self.selected()
         if project is None:
             return
-
-        def replace():
-            self.design.replace_document(project, None, entry.name)
-            self.dialog.close()
-
-        self.design.confirm_discard(replace)
+        self.design.open_document(project, None, entry.name)
+        self.dialog.close()
 
     def delete(self):
         entry = self.selected()

@@ -387,7 +387,7 @@ SCAN_OFFSET_MM = _Span(-50.0, 100.0)
 
 
 def _in_span(value, span: _Span) -> bool:
-    return (isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
             and span.low <= value <= span.high)
 
 
@@ -1010,19 +1010,29 @@ class CutJob:
         calibration offset, because the blade does not come down exactly
         where the sensor says.
         """
+        ox, oy = self._plot_origin()
+        return _encode_paths(self._scheduled(paths, settings), ox, oy)
+
+    def _plot_origin(self) -> tuple[float, float]:
         ox, oy = self.origin_mm if self.registration else (0.0, 0.0)
         dx, dy = self.plot_shift_mm
-        ox, oy = ox - dx, oy - dy
-        scheduled = toolpath.schedule(paths, settings or self.settings, (ox, oy))
-        return _encode_paths(scheduled, ox, oy)
+        return ox - dx, oy - dy
 
-    def _trailer_commands(self, paths) -> tuple[str, ...]:
-        """Move the head to the chosen position after the cut."""
+    def _scheduled(self, paths, settings: CutSettings | None = None):
+        return toolpath.schedule(paths, settings or self.settings, self._plot_origin())
+
+    def _trailer_commands(self, groups) -> tuple[str, ...]:
+        """Move the head to the chosen position after the cut.
+
+        `groups` holds the `(settings, paths)` given to `_path_stream`. The
+        lowest cut is measured on the scheduled vertices, because Software
+        Overcut can extend a cut below the lowest point of its path.
+        """
         if self.end_position == "start":
             return return_to_start_commands(self.device)
-        oy = self.origin_mm[1] if self.registration else 0.0
-        plot_origin_y = oy - self.plot_shift_mm[1]
-        last_y = max((y - plot_origin_y for path in paths for _, y in path.points), default=0.0)
+        plot_origin_y = self._plot_origin()[1]
+        last_y = max((y - plot_origin_y for settings, paths in groups
+                      for _, points in self._scheduled(paths, settings) for _, y in points), default=0.0)
         park_units = su(max(0.0, last_y)) + su(self.end_feed_mm)
         park_y = su_to_mm(park_units)
         if self.end_feed_mm:
@@ -1110,7 +1120,7 @@ class CutJob:
         steps.extend(self._legacy_cut_window())
         steps.append(Step("write", self._path_stream(paths),
                           note="cut paths", pace=True))
-        steps.append(Step("write", frame(self._trailer_commands(paths)),
+        steps.append(Step("write", frame(self._trailer_commands([(self.settings, paths)])),
                           note="park the head"))
         return steps
 
@@ -1137,7 +1147,7 @@ class CutJob:
             emit_blade_setup=not self.uses_captured_letter_scan,
         )
         steps.extend(self._legacy_cut_window())
-        all_paths = []
+        cut = []
         for index, (settings, paths) in enumerate(groups):
             s = settings.clamped(self.device)
             steps.append(Step("write", frame(self._setup_commands(s)),
@@ -1148,10 +1158,10 @@ class CutJob:
             steps.append(Step("write",
                               self._path_stream(paths, s),
                               note=f"{len(paths)} path(s)", pace=True, wait_ready=wait_between))
-            all_paths.extend(paths)
+            cut.append((s, paths))
             if index in pause_after and index < len(groups) - 1:
                 steps.append(Step("pause", note=f"Paused after cut group {index + 1}. Resume to continue."))
-        steps.append(Step("write", frame(self._trailer_commands(all_paths)),
+        steps.append(Step("write", frame(self._trailer_commands(cut)),
                           note="park the head"))
         return steps
 

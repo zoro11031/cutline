@@ -42,7 +42,7 @@ fn coords_for_flags(flags: u8) -> usize {
     2 + if (flags & FLAG_HAS_IN) != 0 { 2 } else { 0 } + if (flags & FLAG_HAS_OUT) != 0 { 2 } else { 0 }
 }
 
-struct ShapeSlices<'a> {
+pub(crate) struct ShapeSlices<'a> {
     sub_counts: &'a [u64],
     sub_closed: &'a [u8],
     v_flags: &'a [u8],
@@ -54,7 +54,7 @@ struct ShapeSlices<'a> {
 /// # Safety
 ///
 /// Callers must guarantee that non-null pointers are valid for the given element counts.
-unsafe fn validate_shape<'a>(
+pub(crate) unsafe fn validate_shape<'a>(
     n_subpaths: usize,
     sub_counts: *const u64,
     sub_closed: *const u8,
@@ -322,12 +322,74 @@ fn pack_page_path_inner(shape: &ShapeSlices<'_>) -> Result<Vec<u8>, i32> {
     Ok(out)
 }
 
+/// A vertex rounded to `f32`, as Studio reads it from the file. Handles are relative to the point.
 #[derive(Clone, Copy)]
-struct QuantVertex {
-    x: f64,
-    y: f64,
-    in_h: Option<(f64, f64)>,
-    out_h: Option<(f64, f64)>,
+pub(crate) struct QuantVertex {
+    pub x: f64,
+    pub y: f64,
+    pub in_h: Option<(f64, f64)>,
+    pub out_h: Option<(f64, f64)>,
+}
+
+/// One subpath: whether it is closed, and its vertices.
+#[derive(Clone)]
+pub(crate) struct QuantSubpath {
+    pub closed: bool,
+    pub verts: Vec<QuantVertex>,
+}
+
+/// Decodes a flattened shape and rounds every value to `f32`.
+pub(crate) fn quantize(shape: &ShapeSlices<'_>) -> Vec<QuantSubpath> {
+    let mut coords = shape.coords.iter().map(|&v| (v as f32) as f64);
+    let mut pair = || (coords.next().unwrap(), coords.next().unwrap());
+    let mut v_at = 0;
+    let mut subs = Vec::with_capacity(shape.sub_counts.len());
+    for (&cnt, &closed) in shape.sub_counts.iter().zip(shape.sub_closed) {
+        let flags = &shape.v_flags[v_at..v_at + cnt as usize];
+        v_at += cnt as usize;
+        let verts = flags
+            .iter()
+            .map(|&f| {
+                let (x, y) = pair();
+                let in_h = (f & FLAG_HAS_IN != 0).then(&mut pair);
+                let out_h = (f & FLAG_HAS_OUT != 0).then(&mut pair);
+                QuantVertex { x, y, in_h, out_h }
+            })
+            .collect();
+        subs.push(QuantSubpath { closed: closed != 0, verts });
+    }
+    subs
+}
+
+/// The absolute control points of the segment from `a` to `b`, or `None` when it is straight.
+#[inline]
+pub(crate) fn controls(a: &QuantVertex, b: &QuantVertex) -> Option<((f64, f64), (f64, f64))> {
+    if a.out_h.is_none() && b.in_h.is_none() {
+        return None;
+    }
+    let c1 = a.out_h.map_or((a.x, a.y), |h| (a.x + h.0, a.y + h.1));
+    let c2 = b.in_h.map_or((b.x, b.y), |h| (b.x + h.0, b.y + h.1));
+    Some((c1, c2))
+}
+
+/// Appends the subpath as a polyline, each curve in `steps` parts. A closed one ends at its start.
+pub(crate) fn polyline(sub: &QuantSubpath, steps: usize, mut push: impl FnMut(f64, f64)) {
+    let vs = &sub.verts;
+    let Some(first) = vs.first() else { return };
+    push(first.x, first.y);
+    let segments = if sub.closed { vs.len() } else { vs.len() - 1 };
+    for j in 0..segments {
+        let (a, b) = (&vs[j], &vs[(j + 1) % vs.len()]);
+        match controls(a, b) {
+            Some((c1, c2)) => {
+                for i in 1..=steps {
+                    let (x, y) = cubic_point((a.x, a.y), c1, c2, (b.x, b.y), i as f64 / steps as f64);
+                    push(x, y);
+                }
+            }
+            None => push(b.x, b.y),
+        }
+    }
 }
 
 #[inline]
@@ -365,7 +427,8 @@ fn extrema_ts(v0: f64, v1: f64, v2: f64, v3: f64) -> ([f64; 2], usize) {
     }
 }
 
-fn bounds_inner(shape: &ShapeSlices<'_>) -> Option<[f64; 4]> {
+/// Tight box of the drawn outline: curve extrema, not handle tips.
+pub(crate) fn bounds_inner(subs: &[QuantSubpath]) -> Option<[f64; 4]> {
     let mut has_any = false;
     let mut min_x = f64::INFINITY;
     let mut min_y = f64::INFINITY;
@@ -395,70 +458,27 @@ fn bounds_inner(shape: &ShapeSlices<'_>) -> Option<[f64; 4]> {
         }
     };
 
-    let mut v_at: usize = 0;
-    let mut c_at: usize = 0;
-    let mut verts: Vec<QuantVertex> = Vec::new();
-
-    for (&cnt, &closed_byte) in shape.sub_counts.iter().zip(shape.sub_closed.iter()) {
-        let cnt = cnt as usize;
-        let closed = closed_byte != 0;
-        verts.clear();
-        verts.reserve(cnt);
-
-        for &flags in &shape.v_flags[v_at..v_at + cnt] {
-            let x = (shape.coords[c_at] as f32) as f64;
-            let y = (shape.coords[c_at + 1] as f32) as f64;
-            c_at += 2;
-            let in_h = if (flags & FLAG_HAS_IN) != 0 {
-                let ix = (shape.coords[c_at] as f32) as f64;
-                let iy = (shape.coords[c_at + 1] as f32) as f64;
-                c_at += 2;
-                Some((ix, iy))
-            } else {
-                None
-            };
-            let out_h = if (flags & FLAG_HAS_OUT) != 0 {
-                let ox = (shape.coords[c_at] as f32) as f64;
-                let oy = (shape.coords[c_at + 1] as f32) as f64;
-                c_at += 2;
-                Some((ox, oy))
-            } else {
-                None
-            };
-            verts.push(QuantVertex { x, y, in_h, out_h });
-        }
-        v_at += cnt;
-
-        if !closed && cnt < 2 {
+    for sub in subs {
+        let verts = &sub.verts;
+        let cnt = verts.len();
+        if !sub.closed && cnt < 2 {
             continue;
         }
-        for v in &verts {
+        for v in verts {
             update(v.x, v.y);
         }
-        let seg_count = if closed { cnt } else { cnt - 1 };
-        for j in 0..seg_count {
-            let a = verts[j];
-            let b = verts[(j + 1) % cnt];
-            if a.out_h.is_some() || b.in_h.is_some() {
-                let p0 = (a.x, a.y);
-                let p3 = (b.x, b.y);
-                let c1 = match a.out_h {
-                    Some((ox, oy)) => (a.x + ox, a.y + oy),
-                    None => p0,
-                };
-                let c2 = match b.in_h {
-                    Some((ix, iy)) => (b.x + ix, b.y + iy),
-                    None => p3,
-                };
-                for &(ts, n_ts) in &[
-                    extrema_ts(p0.0, c1.0, c2.0, p3.0),
-                    extrema_ts(p0.1, c1.1, c2.1, p3.1),
-                ] {
-                    for &t in &ts[..n_ts] {
-                        if t > 0.0 && t < 1.0 {
-                            let (ex, ey) = cubic_point(p0, c1, c2, p3, t);
-                            update(ex, ey);
-                        }
+        for j in 0..if sub.closed { cnt } else { cnt - 1 } {
+            let (a, b) = (&verts[j], &verts[(j + 1) % cnt]);
+            let Some((c1, c2)) = controls(a, b) else { continue };
+            let (p0, p3) = ((a.x, a.y), (b.x, b.y));
+            for (ts, n_ts) in [
+                extrema_ts(p0.0, c1.0, c2.0, p3.0),
+                extrema_ts(p0.1, c1.1, c2.1, p3.1),
+            ] {
+                for &t in &ts[..n_ts] {
+                    if t > 0.0 && t < 1.0 {
+                        let (ex, ey) = cubic_point(p0, c1, c2, p3, t);
+                        update(ex, ey);
                     }
                 }
             }
@@ -562,7 +582,7 @@ pub unsafe extern "C" fn cutline_core_studio3_doc_pack_page_path(
 }
 
 /// Computes the tight curve-extrema bounding box `[min_x, min_y, max_x, max_y]` of a shape after
-/// `f32` quantization, matching `studio3_derived.bounds`. Sets `*out_has_bounds` to 1 if any
+/// `f32` quantization, as Studio computes it. Sets `*out_has_bounds` to 1 if any
 /// geometry was present or 0 if empty.
 ///
 /// # Safety
@@ -594,7 +614,7 @@ pub unsafe extern "C" fn cutline_core_studio3_doc_bounds(
             Err(code) => return code,
         };
         let out = slice::from_raw_parts_mut(out_box, 4);
-        match bounds_inner(&shape) {
+        match bounds_inner(&quantize(&shape)) {
             Some(b) => {
                 out.copy_from_slice(&b);
                 *out_has_bounds = 1;
@@ -652,7 +672,7 @@ pub unsafe extern "C" fn cutline_core_studio3_doc_pack_transform(
     })
 }
 
-/// Packs the 60-byte root object bounding box (`studio3_derived.root_bbox` format) into
+/// Packs the 60-byte root object bounding box into
 /// `out[0..60]`. When `has_bounds == 0`, writes the blank-document identity box.
 ///
 /// # Safety
@@ -703,47 +723,6 @@ pub unsafe extern "C" fn cutline_core_studio3_doc_pack_root_bbox(
             ]
         };
         for (i, &v) in vals.iter().enumerate() {
-            let f = match to_finite_f32(v) {
-                Ok(f) => f,
-                Err(code) => return code,
-            };
-            dst[4 * i..4 * i + 4].copy_from_slice(&f.to_le_bytes());
-        }
-        STATUS_OK
-    })
-}
-
-/// Validates and packs `n` `f64` values into `4 * n` little-endian `f32` bytes in `out`.
-///
-/// # Safety
-///
-/// When `n > 0`, `values` must point to `n` readable `f64`s and `out` to `out_len` writable bytes.
-#[no_mangle]
-pub unsafe extern "C" fn cutline_core_studio3_doc_pack_f32s(
-    values: *const f64,
-    n: usize,
-    out: *mut u8,
-    out_len: usize,
-) -> i32 {
-    crate::ffi_guard(-STATUS_INTERNAL, || unsafe {
-        let Some(need) = n.checked_mul(4) else {
-            return -STATUS_OVERFLOW;
-        };
-        if out_len != need {
-            return -STATUS_INVALID_INPUT;
-        }
-        if n == 0 {
-            return STATUS_OK;
-        }
-        if values.is_null() || out.is_null() {
-            return -STATUS_NULL_PTR;
-        }
-        if need > MAX_OUTPUT_BYTES {
-            return -STATUS_OVERFLOW;
-        }
-        let src = slice::from_raw_parts(values, n);
-        let dst = slice::from_raw_parts_mut(out, need);
-        for (i, &v) in src.iter().enumerate() {
             let f = match to_finite_f32(v) {
                 Ok(f) => f,
                 Err(code) => return code,
@@ -983,19 +962,6 @@ mod tests {
             )
         };
         assert_eq!(rc, -STATUS_INVALID_INPUT);
-
-        // pack_f32s rejects NaN and wrong output length
-        let mut buf = [0u8; 8];
-        let vals = [1.5, f64::NAN];
-        let rc = unsafe { cutline_core_studio3_doc_pack_f32s(vals.as_ptr(), 2, buf.as_mut_ptr(), 8) };
-        assert_eq!(rc, -STATUS_NON_FINITE);
-        let ok_vals = [1.5, -2.25];
-        let rc = unsafe { cutline_core_studio3_doc_pack_f32s(ok_vals.as_ptr(), 2, buf.as_mut_ptr(), 4) };
-        assert_eq!(rc, -STATUS_INVALID_INPUT);
-        let rc = unsafe { cutline_core_studio3_doc_pack_f32s(ok_vals.as_ptr(), 2, buf.as_mut_ptr(), 8) };
-        assert_eq!(rc, STATUS_OK);
-        assert_eq!(f32::from_le_bytes(buf[0..4].try_into().unwrap()), 1.5);
-        assert_eq!(f32::from_le_bytes(buf[4..8].try_into().unwrap()), -2.25);
     }
 
     #[test]

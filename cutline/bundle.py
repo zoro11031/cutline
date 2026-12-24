@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import dataclasses
 import io
-import json
 import math
 import pathlib
 import tempfile
@@ -64,10 +63,22 @@ class Bundle:
         raise BundleError('Choose --bundle-sheet from ' +
                           ', '.join(str(row['sheet']) for row in self.rows) + '.')
 
+    @property
+    def first_cut(self):
+        """The position of the first sheet with something to cut."""
+        return next(number for number, row in enumerate(self.rows) if row['cards'])
+
+    def describe(self, row):
+        """'Sheet 2 (row 1, column 2) · PDF front page 2'; the place is only for a tiled design."""
+        place = f' (row {row["tile"][0]}, column {row["tile"][1]})' if 'tile' in row else ''
+        return f'Sheet {row["sheet"]}{place} · PDF front page {row["frontPage"]}'
+
     def artwork(self, row):
         self.check_current()
         if 'svg' not in row:
             raise BundleError('This Print & Cut file has a legacy cut file. Export a current Print & Cut file with a cut SVG for direct cutting.')
+        if not row['cards']:
+            raise BundleError(f'Sheet {row["sheet"]} has nothing to cut. Print it, then choose another sheet.')
         try:
             with zipfile.ZipFile(self.path) as archive:
                 info = archive.getinfo(row['svg'])
@@ -75,10 +86,13 @@ class Bundle:
                     raise BundleError(f'Sheet {row["sheet"]} SVG exceeds the {MAX_SVG_BYTES // (1024 * 1024)} MiB size limit.')
                 with archive.open(info) as stream:
                     raw = _read_limited(stream, MAX_SVG_BYTES, f'Sheet {row["sheet"]} SVG')
-                imported = importer.load_svg(io.BytesIO(raw))
         except BundleError:
             raise
-        except (OSError, ValueError, KeyError, zipfile.BadZipFile, importer.ImportError_) as exc:
+        except (OSError, ValueError, KeyError, *files.ARCHIVE_ERRORS) as exc:
+            raise BundleError(f'Could not read sheet {row["sheet"]} SVG: {exc}') from exc
+        try:
+            imported = importer.load_svg(io.BytesIO(raw))
+        except importer.ImportError_ as exc:
             raise BundleError(f'Could not read sheet {row["sheet"]} SVG: {exc}') from exc
         if (len(imported.paths) != row['cards'] or not imported.page_size_mm
                 or any(abs(actual - expected) > 0.01
@@ -143,7 +157,7 @@ class Bundle:
                     _copy_limited(source, destination, limit, name)
         except BundleError:
             raise
-        except (OSError, KeyError, zipfile.BadZipFile) as exc:
+        except (OSError, KeyError, *files.ARCHIVE_ERRORS) as exc:
             raise BundleError(f'Could not save {name}: {exc}') from exc
         return target
 
@@ -180,7 +194,7 @@ class Bundle:
                                            expected_pages=expected_pages)
         except BundleError:
             raise
-        except (OSError, ValueError, KeyError, zipfile.BadZipFile, sheet.SheetError) as exc:
+        except (OSError, ValueError, KeyError, *files.ARCHIVE_ERRORS) as exc:
             raise BundleError(f'Could not measure {self.pdf}: {exc}') from exc
         return dataclasses.replace(report, pdf=self.pdf), image
 
@@ -202,7 +216,7 @@ def load(path):
                 raw_manifest = manifest.read(MAX_MANIFEST_BYTES + 1)
                 if len(raw_manifest) > MAX_MANIFEST_BYTES:
                     raise BundleError('The Print & Cut registration manifest is too large.')
-                data = json.loads(raw_manifest)
+                data = files.parse_json(raw_manifest)
         legacy = 'format' not in data and 'version' not in data
         format_id = data.get('format')
         # 2: separate insets; 3: the square's size and the L placement (StencilCraft's marks).
@@ -228,10 +242,12 @@ def load(path):
         matched_sheet = geometry.match_sheet((width, height))
         if not sticker and matched_sheet is None:
             raise BundleError('This paper size is unavailable in Cutline.')
+        # A design split across sheets has a row for each, and some may only print.
+        tiled = sticker and isinstance(data.get('tiles'), dict)
         paper = matched_sheet[0] if matched_sheet else 'Document Size'
         cutting_mat = data.get('cuttingMat', 'auto')
         if sticker and (not all(1 <= edge <= 1000 for edge in (width, height)) or turned
-                        or cutting_mat not in graphtec.MAT_OPTIONS or len(rows) != 1):
+                        or cutting_mat not in graphtec.MAT_OPTIONS or (len(rows) != 1 and not tiled)):
             raise BundleError('Invalid paper size, mat or page count for a sticker sheet.')
         pattern = {3: regmarks.THREE, 4: regmarks.FOUR}[reg['pattern']]
         inset, arm, weight = (float(reg[k]) for k in ('inset', 'armLength', 'thickness'))
@@ -261,7 +277,7 @@ def load(path):
             cut_file = row.get('cutFile')
             valid_source = (svg == f'sheet-{n}.svg' and svg in entries) or (
                 legacy and svg is None and cut_file in (f'sheet-{n}.studio3', f'sheet-{n}.dxf') and cut_file in entries)
-            if (any(type(row[key]) is not int or row[key] < 1
+            if (any(type(row[key]) is not int or row[key] < (0 if tiled and key == 'cards' else 1)
                     for key in ('sheet', 'frontPage', 'cards')) or n in seen or
                     row['frontPage'] != page_number or
                     (row['backPage'] is not None and
@@ -270,13 +286,18 @@ def load(path):
                 raise BundleError(f'Sheet {n} has an invalid PDF page mapping or is missing its matching cut file.')
             seen.add(n)
             page_number += 2 if row['backPage'] is not None else 1
+            if tiled and (not isinstance(row.get('tile'), list) or len(row['tile']) != 2
+                          or any(type(place) is not int or place < 1 for place in row['tile'])):
+                raise BundleError(f'Sheet {n} is missing its place in the tiled design.')
+        if not any(row['cards'] for row in rows):
+            raise BundleError('The Print & Cut file has no cut paths.')
     except BundleError:
         raise
-    except zipfile.BadZipFile as exc:
+    except files.ARCHIVE_ERRORS as exc:
         raise BundleError('This file could not be opened as a Print & Cut file.') from exc
     except KeyError as exc:
         raise BundleError(f'The Print & Cut file is missing a required registration field ({exc.args[0]}).') from exc
-    except (AttributeError, OSError, TypeError, ValueError) as exc:
+    except (AttributeError, OSError, OverflowError, TypeError, ValueError) as exc:
         raise BundleError(f'Could not read the Print & Cut file: {exc}') from exc
     layout = dict(sheet=paper, portrait=portrait, use_document_page=not legacy, mark_inset_mm=inset,
                   mark_insets_mm=insets, mark_length_mm=arm, mark_thickness_mm=weight, pattern=pattern, **shape)

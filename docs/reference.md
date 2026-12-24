@@ -46,6 +46,20 @@ The **Help** menu has:
 | USB Access… | Installs the Linux USB permission rule (Linux only). |
 | Check for Updates… | Checks for and installs a new version (Windows only). |
 
+### Preferences
+
+Open **Edit → Preferences…** (Ctrl+K) from Design or Send. Changes are applied
+and saved immediately:
+
+![Preferences with theme, text size, units, and Colorblind mode](../screenshots/preferences.png)
+
+- **Theme**: **Dark** at first. Choose **Light**, or **System** to follow the
+  desktop's light or dark setting.
+- **Text size**: **Small**, **Default**, **Large**, or **Larger**, scaled from
+  the desktop's interface font. The design and the cut do not change.
+- **Units**: the same setting as **View → Units** in Design.
+- **Colorblind mode**: the same setting as in **Preview Options**.
+
 ## 2. Design
 
 ![Design with the eight-card sheet and one card selected](../screenshots/design-workspace.png)
@@ -56,7 +70,9 @@ Below **Properties** or **Layers**, a second row of tabs opens panels such
 as **Page**, **Transform** and **Replicate**. **F9** hides and shows the
 panels. The bar at the bottom shows hints for the current tool, the page
 size, the number of paths and how many are selected, Snap and Grid switches,
-the unit, and the zoom.
+the unit, the zoom slider and percentage, the Fit menu, and **Center**.
+**Center** moves the page to the middle of the canvas at the current zoom. The
+slider and **Center** are hidden in windows narrower than 1040 pixels.
 
 ### The page and the view
 
@@ -114,7 +130,9 @@ or more shapes are selected it also shows **Weld**, **Subtract** and
 **Edit** has Undo and Redo, Select All (Ctrl+A), Deselect (Ctrl+Shift+A),
 **Select Same** (Line Color or Fill Color), Cut, Copy, Paste, Paste in Front
 (Ctrl+Shift+V), Duplicate (Ctrl+D) and Delete. The clipboard is shared between
-designs, so an outline can be copied from one design into another.
+designs, so an outline can be copied from one design into another. Objects from
+a design with layers bring any layer the other design lacks, with its material,
+overrides, and cut setting. A layer of the same name keeps its own settings.
 
 **Object** has:
 
@@ -162,6 +180,13 @@ entered amounts.
 - **Fill**: a solid color, a gradient from the fill color to an end color at
   an angle, or a pattern tiled from an image. Fills print on the Print & Cut
   sheet and are never cut.
+- **Sketch fill**: lines or dots inside a closed shape, cut or drawn with the
+  object's action, layer and tool holder. For **Lines** and **Crosshatch**, set
+  the line spacing and line angle. For **Stipple**, set the dots per cm² and
+  the dot size; each dot is a small circle. Clear **Include outline** to send
+  only the fill. A blade cuts the fill, so choose a pen in Send to draw it. To
+  cut the outline and draw the fill, use **Detach Lines** and give each object
+  its own tool.
 - **Shadow**: an offset copy in one color, printed under the object. A shadow
   is never cut.
 
@@ -197,15 +222,21 @@ Layers take effect in Send when **Send By** is set to **Layer**.
 ### Text
 
 Choose the **Type** tool and click the page, or choose **Object → Add or Edit
-Text…**. The **Text Style** section of Properties sets the font, bold and
-italic, size in points (72 pt is about 25 mm), justification, character and
+Text…**. The **Text Style** section of Properties sets the font, bold, italic
+and underline, size in points (72 pt is about 25 mm), justification, character and
 line spacing, and a box width at which lines wrap.
 
 **Path → Text to Path** sets selected text along a selected line or shape.
 **Offset** lifts the text above the line or drops it below, and **Start** sets
 where along the path it begins. **Release Path** takes the text off the path.
 
-Text cuts as the outlines of its letters.
+To style part of a text, select those letters while editing it (double-click the
+text in Qt, **Edit Text…** in GTK) and change the font, size, bold, italic or
+underline. With nothing selected, a change applies to the whole text. In Qt,
+**Ctrl+B**, **Ctrl+I** and **Ctrl+U** work in the text box.
+
+Text cuts as the outlines of its letters. An underline is joined to the letters
+it crosses, so they cut as one outline.
 
 ### Paths
 
@@ -218,6 +249,23 @@ Text cuts as the outlines of its letters.
 - **Offset…**: an outline a set distance outside a shape (positive) or inside
   it (negative), with sharp or rounded corners. The result is drawn dashed
   before it is applied.
+- **Warp…**: bends the selected text and shapes together. **Style** is Arc,
+  Arch, Dome, Bowl, Bulge, Wave, Rise or Taper. **Amount** runs from -100 to
+  100%, and a negative amount bends the other way. The result is drawn dashed
+  before it is applied. Warped text becomes a path and can no longer be
+  retyped; Undo brings the text back. Objects turned by the same angle warp
+  along that angle. Placed images cannot be warped.
+- **Rhinestones…**: cuts a template of round holes that hold rhinestones.
+  **Place** is Edge (along the outline, with a stone on each sharp corner),
+  Linear Fill (straight rows) or Radial Fill (rows that follow the outline
+  inward). **Stone size** runs from SS6 to SS48 and sets **Hole**, the diameter
+  cut; change Hole if your stones do not fit. **Spacing** is the least material
+  left between two holes. The panel lists how many stones will be added and how
+  many of each size the design has. **Add Stones** sets the Action of the
+  selected shapes to None, so only the holes are cut. To fill an edge with a
+  second size, select the original shape again and choose a fill: new holes
+  keep the spacing from the ones already there. **Release Compound Path**
+  separates the holes. A kerf in the design widens them by its width.
 - **Simplify** (Ctrl+J): removes points that do not change the shape much.
 - **Convert to Path**: turns a rectangle, ellipse or text into an editable
   path.
@@ -229,7 +277,8 @@ Text cuts as the outlines of its letters.
 the page. Placed images print on the Print & Cut sheet and are not cut.
 
 - **Image Effects** changes brightness, contrast, saturation and hue. The
-  original is kept, and tracing reads the original.
+  original is kept, and tracing reads the original. In the Qt window, the image
+  changes as a slider is dragged, and one drag is one undo step.
 - **Trace…** makes cut lines from an image. Choose **Select Trace Area** and
   drag over the part to trace, or trace the whole image. **Threshold** sets how
   dark a pixel must be to be traced, **High pass filter** traces the edges
@@ -280,20 +329,37 @@ been cut-tested; Cutline warns about them wherever the job is shown. Run
 
 **File → Library…** (Ctrl+L) keeps designs on this computer for reuse. Search
 by name, category or tag. **Insert** adds a design to the page and **Open**
-opens it in place of the current one. **Save Selection to Library…** keeps the
+opens it in a tab. **Save Selection to Library…** keeps the
 selected objects. Deleted designs go to the **Recycle Bin** until it is
 emptied. **Back Up…** saves the whole library as one archive and **Restore
 Backup…** adds the designs from one.
 
 ### Opening and saving
 
+Choose **File → New** (Ctrl+N) or the toolbar's **New Design** button to open
+**New Document**. Select a preset under **Cut Mats**, **Paper and Card**, or
+**Print and Cut**, edit the page name, size, units, orientation, mat, or
+registration marks, then choose **Create**. The last
+eight pages created are listed under **Recent**. A card layout preset has the
+registration marks Send prints for that layout, on a blank page. Double-click a
+preset to create the design immediately.
+
+![New Document with the Letter preset selected](../screenshots/new-design.png)
+
 **File → Open…** (Ctrl+O) opens a Cutline design (`.scc-template`), a `.2mf`
-package, or artwork: SVG, DXF, Silhouette Studio `.studio3`, PDF, Ai, EPS or
-StencilCraft `.stencilcraft`. **File → Import…** adds the same files to the
+package, or artwork: SVG, DXF, Silhouette Studio `.studio3`, PDF, Ai, EPS,
+ROBO Master `.gsd`, StencilCraft `.stencilcraft`, or embroidery (PES, DST, EXP, JEF, XXX). **File → Import…** adds the same files to the
 open design. A vector drawing that brings several objects arrives as one group,
 whatever layers they are on, and Ungroup releases it; a StencilCraft document
 keeps its own grouping. Files can also be dropped on the canvas. A PDF with several pages
 asks which page to use. **Open Recent** lists the last 10 designs.
+
+New and opened designs each get a tab above the canvas when two or more are open.
+Each tab has its own undo history, selection, view, and unsaved changes, which are
+marked with a dot. Change tabs with Ctrl+Tab and Ctrl+Shift+Tab, or Ctrl+Page Down
+and Ctrl+Page Up. **File → Close Design** (Ctrl+W) closes a tab. Closing a tab or
+the window asks about unsaved changes first. **Send** cuts the design in the open
+tab. If Send holds a job from another tab, go to Send from the design to cut.
 
 When Cutline imports an SVG it reports the scale it used. Check it: a file
 imported at the wrong scale looks right and cuts at the wrong size.
@@ -304,9 +370,13 @@ Selection…** saves only the selected objects as a new design.
 
 **File → Export Studio3 File…** writes a Silhouette Studio document with the
 shapes, their curves, line and fill colors, the page and mat, which line
-colors are cut, and three-mark registration marks. Score, text as text, images,
-layers and the four-mark pattern are not written; the export lists what it
-left out.
+colors are cut, and three-mark registration marks. Score lines are saved with
+cutting off in a line color of their own, which the export names: in Studio's
+Send, choose **Line**, turn that color on and pick a scoring action. Placed
+images are saved too; one with a cut outline is saved as it prints, trimmed to
+the outline and its bleed. Text as text, shadows, pattern and gradient fills,
+layers and the four-mark pattern are not written; the export
+lists what it left out.
 
 To save a design together with the materials it cuts with, open it in Send and
 choose **File → Save Design and Material as .2mf…** there. Opening the `.2mf`
@@ -319,6 +389,36 @@ with which settings. See [File formats](file-formats.md#2mf-packages).
 registration marks from Page Setup, and the matching cut file. Cutline opens
 it in Send's **Printed Sheet** at once. Print the `print.pdf` inside it at
 **Actual size (100%)**, then cut from Send.
+
+### Tiling a large design
+
+**File → Tile Design…** splits a design that is larger than one sheet. Choose
+the **Sheet size**, **Orientation** and **Overlap**. **Show** switches the
+preview between the whole design, with each sheet numbered, and one sheet as it
+is printed and cut. Sheets with nothing on them are left out. A design can use
+up to 100 sheets.
+
+![Tile Design with a poster split across numbered sheets](../screenshots/tile-design.png)
+
+With **Registration marks** on, **Export Print & Cut…** saves one ZIP with a PDF
+page and a cut file for each sheet, and opens it in Send. The marks are the ones
+from Page Setup, or the standard three marks if the page has none. Print the PDF
+at **Actual size (100%)**, load a printed page, choose the same sheet in
+**Printed Sheet**, and cut it. Repeat for each sheet. A sheet that only prints
+says it has nothing to cut. Score lines are left out, as in Export Print & Cut.
+
+With **Registration marks** off, **Save Cut Files…** saves a Cutline design for
+each sheet in a new folder, for vinyl and other unprinted material. Layers keep
+their materials and settings. **Edge margin** is how far cuts stay from the edge
+of the sheet.
+
+Shapes that cross from one sheet to the next are left open there: no cut is
+added along the join, so trim it by hand. The overlap is printed and cut on both
+sheets. Tiled files hold lines as drawn. A kerf set in Send moves only outlines
+that are whole on one sheet, so set the kerf to 0 for tiled sheets.
+
+Tiled sheets with registration marks have not been tried on a cutter. Try one
+sheet on scrap first.
 
 ## 3. Send
 
@@ -376,6 +476,31 @@ Layout**) and an opened cut file. **Edit in Design** opens the current cut in
 Design. **File → Open…** in Send opens designs in Design, cut files in Send,
 and PDFs and print ZIPs as the printed sheet.
 
+**Matrix Copy…** cuts the whole job several times on one sheet. It is under
+**What to cut** once a cut file or a design is in Send, and in the **File**
+menu.
+
+- **Columns** and **Rows** set how many copies are cut. The original stays
+  where it is, and the copies go to its right and below it.
+- **Horizontal spacing** and **Vertical spacing** set the gaps between copies,
+  measured between the outermost cut lines. With no spacing, a shared edge is
+  cut twice.
+- **Fill page** cuts as many copies as fit on the sheet, starting at its top
+  left. **Edge margin** is how far they stay from the edge of the sheet. The
+  number of copies changes with the sheet size.
+
+![Matrix Copy filling a Letter sheet](../screenshots/matrix-copy.png)
+
+Copies are cut without registration marks, so **Scan for printed marks** is
+turned off when they are applied, and back on when they are removed. A Print &
+Cut file cannot be copied. **Remove Copies** goes back to one, and so does
+opening another file or sending a design again. **Edit in Design** opens the
+original, not the copies.
+
+To repeat only part of a design, select it in Design and choose **Object →
+Replicate…**. To split a design that is larger than a sheet, choose **File →
+Tile Design…** in Design.
+
 For the card layout:
 
 - **Media and Cards**: **Layout preset** (a saved sheet, orientation, card
@@ -411,7 +536,9 @@ orientation with how many cards fit.
   File** closes it.
 - **PDF page** chooses the page when the PDF has several.
 - **Check PDF Marks** measures the marks in the PDF and compares them with the
-  layout. On the test print they were within 0.03 mm.
+  layout. On the test print they were within 0.03 mm. A mark that matches gets
+  a tick on the sheet. A missing or misplaced mark gets an exclamation mark and
+  a dashed box where the layout puts it.
 - **More Sheet Options** has **Measurement resolution** (150, 200 or 300
   ppi), the resolution Check PDF Marks reads the PDF at.
 - **Save Paired Cut File…** saves the cut file that matches the open print
@@ -641,7 +768,7 @@ Every command goes through the same job builder and checks as the window.
 | `template` | Writes the layout as SVG, DXF and a proof. |
 | `print-settings` | Shows the print layout settings for a sheet Cutline can cut. |
 | `check-sheet` | Measures the marks in a PDF against the layout. |
-| `import` | Reads an SVG, DXF, Studio3 or StencilCraft file and reports what is in it. |
+| `import` | Reads an SVG, DXF, Studio3, StencilCraft or embroidery file and reports what is in it. |
 | `presets` | Lists the materials and where their numbers come from. `--export FILE` writes saved presets to a file; `--import FILE` adds the presets in one. |
 | `materials` | Reads Silhouette's material settings from a Studio installation. |
 | `testcut` | Cuts one test shape per settings combination. |
@@ -658,6 +785,9 @@ Common `cut` options:
 - Layout: `--layout-preset`, `--sheet`, `--card`, `--portrait` or
   `--landscape`, `--engine scm|centered`, `--mode rounded|square|cross`,
   `--skip N` to leave card N uncut.
+- Copies of a `--from` file: `--copies COLUMNSxROWS` or `--copies fill`, with
+  `--copy-gap MM` (or one distance for columns and one for rows) and
+  `--copy-margin MM`. Copies need `--no-registration`.
 - Marks: `--pattern three|four`, `--mark-inset MM` or `--mark-insets LEFT TOP
   RIGHT BOTTOM`, `--mark-length`, `--mark-thickness`,
   `--manual-registration`, `--no-registration` (blank sheets only),
@@ -712,10 +842,12 @@ File types Cutline reads and writes:
 | PDF | Design (as vectors), Printed Sheet | Calibration and test sheets, Export Print & Cut |
 | Ai, EPS | Design | |
 | Images (PNG, JPEG, WebP, BMP, TIFF, GIF) | Design (Place Image) | |
+| Embroidery (PES, DST, EXP, JEF, XXX) | Design, Send | |
 | Silhouette Studio `.studio3` | Design, Send | Design (Export Studio3 File…) |
+| Graphtec ROBO Master and early Silhouette `.gsd` | Design, Send | |
 | StencilCraft `.stencilcraft` | Design, Send | Design (Save As) |
 | `.2mf` package | Design, Send | Send (Save Design and Material as .2mf…) |
-| Print ZIP (PDF with cut file) | Printed Sheet | Design (Export Print & Cut…) |
+| Print ZIP (PDF with cut file) | Printed Sheet | Design (Export Print & Cut…, Tile Design…) |
 | Silhouette material table (`condition.csv`) | File → Import Materials… | |
 | Cutline presets file (`.json`) | File → Import Presets…, `presets --import` | File → Export Presets…, `presets --export` |
 

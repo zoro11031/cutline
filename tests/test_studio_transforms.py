@@ -88,6 +88,8 @@ class TestReplicatePanel(unittest.TestCase):
         self.assertTrue(all(round(b.y + b.h / 2) == 100 for b in centers))
         with self.assertRaisesRegex(ValueError, "Select the object"):
             transforms.along_path((line,), (0,), 0, 3)
+        with self.assertRaisesRegex(ValueError, "Trace the image"):   # an untraced image has no outline
+            transforms.along_path((SQUARE, model.Shape("Sticker")), (0, 1), 1, 3)
 
 
 class TestNesting(unittest.TestCase):

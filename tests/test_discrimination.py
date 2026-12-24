@@ -16,10 +16,11 @@ cheap: nine sub-suites of a few tests each.
 """
 
 import io
+import math
 import unittest
 from unittest import mock
 
-from cutline import (presets, ble, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet,
+from cutline import (presets, ble, calibration, config, corner_test, design_tools, importer, materials, matrix_copy, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet, sketch, stipple,
                          starting_guide, stencilcraft, sticker_print, testcut, tooling, transport, twomf, studio3_export, verify)
 
 
@@ -453,10 +454,25 @@ CASES += (
 )
 
 CASES += (
+    (matrix_copy, "registration_errors", lambda _layout: [], "copies of a job that scans marks are cut",
+     ["tests.test_guards.TestMatrixCopyRegistration"]),
+    (matrix_copy, "registration_errors", lambda _layout: ["refused"], "every registered job refused as a copy",
+     ["tests.test_guards.TestMatrixCopyRegistration"]),
     (editor_model, "unsaveable", lambda *a: "", "every project written, whether it opens again or not",
      ["tests.test_guards.TestUnopenableProjectGuard"]),
     (editor_model, "unsaveable", lambda *a: "refused", "every project refused",
      ["tests.test_guards.TestUnopenableProjectGuard"]),
+    (sketch, "_work", lambda *a: 0, "a sketch fill of any density is worked out",
+     ["tests.test_guards.TestSketchFillDensity"]),
+    (sketch, "_work", lambda *a: math.inf, "every sketch fill is refused",
+     ["tests.test_guards.TestSketchFillDensity"]),
+    (stipple, "estimate", lambda *a: math.inf, "every stipple fill has too many dots",
+     ["tests.test_guards.TestStippleDensity"]),
+    (stipple, "MAX_DOTS", math.inf, "a stipple fill of any density is worked out",
+     ["tests.test_guards.TestStippleDensity"]),
+    (stipple, "problem", lambda *a: "", "stipple dots may overlap", ["tests.test_guards.TestStippleDensity"]),
+    (stipple, "problem", lambda *a: stipple.OVERLAP, "stipple dots of any size are refused",
+     ["tests.test_guards.TestStippleDensity"]),
     (stencilcraft, "_not_written", lambda *a: [], "nothing ever named as left out of a StencilCraft save",
      ["tests.test_guards.TestStencilCraftSaveNotes"]),
     (stencilcraft, "_not_written", lambda *a: ["Something is not written."],

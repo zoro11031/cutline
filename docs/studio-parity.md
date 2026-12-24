@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 75.5%** (63 ✅, 25 🟡, 12 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 80.5%** (64 ✅, 33 🟡, 3 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -42,7 +42,7 @@ Document actions and tool options share a row when they fit and wrap at compact 
 The canvas sits between the drawing rail and the right dock, laid out as the Craft
 apps' is: Properties | Layers as tabs on top, and under them a second tab strip with
 Page Setup, Transform, Replicate and the other panels, one tab each, with
-collapsible section headings inside. Paper and mat grids have separate toggles. Both
+section headings inside that fold their section away. Paper and mat grids have separate toggles. Both
 frontends support custom object names, locking, collapsible group rows, visibility,
 and drag reordering in the undo history, persisted in version 7 template projects.
 Both offer a nine-point transform origin, Shift/Alt drawing constraints, and the
@@ -53,9 +53,9 @@ Knife, Eraser, and Eyedropper tools.
 | Silhouette Studio | Cutline | |
 |---|---|---|
 | Home screen and Starter / Guide mode | File → New and a blank Design open a New Document dialog in the Craft style: preset cards for Recent sizes, Cut Mats, Paper and Card (sheets and Cutline's card layouts) and Print and Cut, with name, size, units, orientation and mat beside them; Setup Guide and Dial In a Material exist; no Home screen, Starter mode, or step-by-step Send Guide mode | 🟡 |
-| Multiple document tabs | One project per window; the dock's panels are tabs (Properties, Layers, Send, Page Setup, Transform, …); Send is one of them, its preview laid over the design, so nothing moves between designing and sending | ❌ |
-| Merge file, Open Recent, and Save Selection | File → Import… merges SVG, DXF, `.studio3`, `.stencilcraft`, PDF, Ai, EPS, or an image onto the page; File → Open Recent lists the last 10 designs opened or saved; Save Selection writes the selected objects to a new design | ✅ |
-| Drag-and-drop files onto the canvas | Both Design canvases take dropped files: SVG, DXF, Studio3, and StencilCraft are imported, images are placed, and a design project dropped on its own opens | ✅ |
+| Multiple document tabs | Both windows open each design in a tab with its own undo history, selection, view, and unsaved changes; copied objects keep their layer settings in another tab; Send cuts the design in the open tab | ✅ |
+| Merge file, Open Recent, and Save Selection | File → Import… merges SVG, DXF, GSD, `.studio3`, `.stencilcraft`, PDF, Ai, EPS, embroidery, or an image onto the page; File → Open Recent lists the last 10 designs opened or saved; Save Selection writes the selected objects to a new design | ✅ |
+| Drag-and-drop files onto the canvas | Both Design canvases take dropped files: SVG, DXF, GSD, Studio3, StencilCraft, and embroidery files are imported, images are placed, and a design project dropped on its own opens | ✅ |
 | Reveal Cutting Mat transparency and Rotate View | Both have a Reveal cutting mat slider in Page Setup and separate paper and mat grid toggles; no Rotate View | 🟡 |
 | Preferences (units, defaults, theme, language) | Edit → Preferences… (Ctrl+K) in both frontends sets the theme (Dark, the default, Light, or System), the text size (Small, Default, Large or Larger: 0.83× to 1.33× the theme's text, as in the Craft apps), Design's display units (mm / in), and the colorblind preview palette, kept in step with View → Units and the Send tab's preview Options; no default style overrides or localization | 🟡 |
 
@@ -81,7 +81,7 @@ either frontend is partial.
 | Eraser | Both erase along a sized brush stroke | ✅ |
 | Eyedropper | Both copy cut action, line, and fill from another object | ✅ |
 | Measure | Both measure and scale to a known length | ✅ |
-| Pan and zoom | Both have Hand and Zoom tools, fit-to-selection, and temporary Space-drag panning | ✅ |
+| Pan and zoom | Both have Hand and Zoom tools, a zoom slider, fit-to-selection, and temporary Space-drag panning | ✅ |
 | Undo, redo, cut, copy, paste, paste in front, duplicate | Both | ✅ |
 | Select All and Select Same | Both, Select Same by line or fill color | ✅ |
 | Basic shapes library (hearts, stars, arrows…) | Object → Basic Shapes in both places a triangle, right triangle, diamond, pentagon, hexagon, octagon, star, heart, arrow, double arrow, or cross as an editable path; Add Shape places the drawing tools' shapes | ✅ |
@@ -102,18 +102,18 @@ either frontend is partial.
 | Offset and internal offset | Both have Apply Offset and Internal Offset with Corner or Round joins; open lines in a mixed selection are skipped; both draw the offset dashed before it is applied | ✅ |
 | Trace: threshold, high pass, outer edge, detach | Both have Effect → Trace…: threshold, high pass, smoothing, a dragged trace area, the yellow preview, Trace, Trace Outer Edge, Trace and Detach, and Trace and Bleed | ✅ |
 | Nesting (Designer / Business) | Both nest to the cut area or a selected border with padding and None, 180° (Studio's Maintain Grain), 90°, or 45° rotations; groups and texts stay whole (Maintain Groups, Whole Words); both draw the nested positions dashed before Nest is applied; no non-destructive Media Layout preview or Interlock Shapes | 🟡 |
-| Text Style: fonts, size, bold, italic, underline, spacing, justification | Both set font, size, bold, italic, alignment, character and line spacing, and box width (Qt in the Text section of Properties, GTK in the text dialog); no underline, mixed inline styles, or draggable wrap box | 🟡 |
+| Text Style: fonts, size, bold, italic, underline, spacing, justification | Both set font, size, bold, italic, underline, alignment, character and line spacing, and box width (Qt in the Text section of Properties, GTK in Properties and the text dialog); an underline is joined to the letters it crosses and follows Text to Path; font, size, bold, italic and underline can differ within one text; no draggable wrap box | 🟡 |
 | Text on a path | Both have Text to Path (offset and start) and Release Path; Qt also adjusts offset and start live in Text Style | ✅ |
-| Text warp | — | ❌ |
+| Text warp | Both warp the selected text and shapes together with Path → Warp…: Arc, Arch, Dome, Bowl, Bulge, Wave, Rise, or Taper by an amount from -100 to 100%, drawn dashed before it is applied; warped text becomes a path and cannot be retyped; no draggable warp grid or cone warp for tumblers | 🟡 |
 | Line and fill color | Cut and Fill in Properties; fills print on the Print & Cut sheet with placed images, in stacking order | ✅ |
 | Pattern and gradient fills | Cut and Fill in both: a linear gradient from the fill color to an end color at an angle, or a pattern tiled from an image at a chosen width; shown on the canvas and printed on the Print & Cut sheet | ✅ |
 | Shadow: offset, color, transparency (Designer edition) | Cut and Fill in both: X and Y offset, color, and opacity; shown under filled shapes and images and printed on the Print & Cut sheet; never cut | ✅ |
 | Grid and snap | Both have square and isometric grids with divisions and color, rulers, crosshairs, guides dragged from the rulers (and back to remove), grid snapping, and smart snapping | ✅ |
 | Layers | Objects supports custom names, locking, visibility, collapsible groups, drag reordering, and context menus. Both Designs' Layers panels nest objects in their layers as Illustrator's does: every object is in a layer (Layer 1 from the start), objects drag between layers and layers drag to reorder, a double-click opens Layer Options, and deleting a layer deletes its objects. Properties has a Layer picker, and a hidden or locked layer takes no new, moved or dropped objects. No sublayers. | 🟡 |
 | Image effects (brightness, color) | The Image section of Properties in both: brightness, contrast, saturation, and hue on a placed image, kept as settings (the original is untouched), shown on the canvas and printed; tracing reads the original | ✅ |
-| Sketch fills and edges | — | ❌ |
-| Rhinestones (single, multi-pattern, custom library, counts) | — | ❌ |
-| Stipple (edge, fill patterns, Stipple Trace, Stipple Tool) | — | ❌ |
+| Sketch fills and edges | Sketch fill in Cut and Fill in both: parallel or crosshatched lines at a chosen spacing and angle, with or without the outline, shown on the canvas and sent with the object's action, layer, and tool holder; Detach Lines gives the lines and the outline an object each. Checked by decoding the stream, not yet drawn on a cutter; no sketch edges or other line patterns | 🟡 |
+| Rhinestones (single, multi-pattern, custom library, counts) | Path → Rhinestones… in both: stones from SS6 to SS48 along an edge, in straight rows, or in rows that follow the outline, with an adjustable hole and spacing, drawn dashed before they are added; a second size fills around the first, and the panel counts the stones of each size. Checked by decoding the stream, not yet cut; no single-click placement, repeating patterns of sizes, or custom stone library | 🟡 |
+| Stipple (edge, fill patterns, Stipple Trace, Stipple Tool) | Stipple in Cut and Fill's Sketch fill in both: scattered dots at a chosen density and size, with or without the outline, sent as small circles with the object's action, layer, and tool holder. Checked by decoding the stream, not yet drawn on a cutter; one pattern, and no stipple edge, Stipple Trace, or Stipple Tool | 🟡 |
 | Emboss, Score & Emboss, and Print & Emboss | — | ❌ |
 | Specialty tools (Power Engraver, Heat Pen, Leather Punch / Knife) | — | ❌ |
 
@@ -122,14 +122,14 @@ either frontend is partial.
 | Silhouette Studio | Cutline | |
 |---|---|---|
 | Open `.studio3` | Paths, compound paths, curves, page size, line and fill colors, registration marks (inset per side, length, thickness; Send registers with them and Design's Page Setup takes them), and placed images (opened in Design as placed images, turned and flipped as saved); Inverted marks, slanted images, text as text and effects are not read | 🟡 |
-| Save `.studio3` | Design's Export Studio3 File… and `cutline export-studio3`: shapes with their curves, compound paths, page size, 12×12 or 12×24 mat; line color, width and fill; cut on/off per line color (Send's "Cut by Line Color" table); registration marks in the three-mark pattern, with an inset per side, arm length and thickness, written where Studio 5.0.556.1 saves them. The writer's files open and re-save in Studio 5.0.414; an exported design has not been opened there yet, and no written marks have been read by Studio. Score, the four-mark pattern, text as text, images and layers are not written | 🟡 |
+| Save `.studio3` | Design's Export Studio3 File… and `cutline export-studio3`: shapes with their curves, compound paths, page size, 12×12 or 12×24 mat; line color, width and fill; cut on/off per line color (Send's "Cut by Line Color" table); registration marks in the three-mark pattern, with an inset per side, arm length and thickness, written where Studio 5.0.556.1 saves them. The writer's files open and re-save in Studio 5.0.414; an exported design has not been opened there yet, and no written marks have been read by Studio. Score lines are saved with cutting off in a line color of their own, for a scoring action to be picked in Studio's Send (not opened in Studio yet). Placed images go with their position, turn, flips and effects, byte for byte as Studio's own records, but Studio has not opened one yet. A stored Score action, the four-mark pattern, text as text, shadows, pattern and gradient fills, and layers are not written | 🟡 |
 | Import SVG (Designer edition) | SVG import with Inkscape layers and marks in Send. Both Design frontends let you pick an Inkscape page to open or import. | ✅ |
 | Import DXF | DXF import | ✅ |
 | Export DXF | DXF export with true arcs (Studio opens it 2.84% too large) | ✅ |
 | Import PDF (Designer edition) | Design opens, imports, or takes a dropped PDF page as vectors at true size (text as outlines, a page picker for several pages, through Poppler); a printed PDF opened in Send is checked for its registration marks | ✅ |
-| Import GSD / GST (ROBO Master) | — | ❌ |
+| Import GSD / GST (ROBO Master) | GSD files import into Design and Send at true size: lines, polylines, curves, arcs, rectangles, rounded rectangles, and line colors, with touching segments joined into outlines. Text is left out and reported; registration marks, dash patterns, and fills are not read. No GST, for want of a sample file. Nothing imported from a GSD file has been cut yet | 🟡 |
 | Import Ai, EPS, and CDR (Business edition) | Ai files saved with PDF compatibility (Illustrator's default) and EPS files (through Ghostscript) import into Design and Send; no CDR | 🟡 |
-| Import embroidery files (PES, DST, EXP, JEF, XXX; Designer Plus) | — | ❌ |
+| Import embroidery files (PES, DST, EXP, JEF, XXX; Designer Plus) | All five open in Send and open, import, or drop into Design at true size: a line for each run of stitches and a layer for each thread, in the thread colors that PES, JEF, and XXX store. Checked against files written by the pystitch library, not yet with one from a digitizing program or beside Studio | 🟡 |
 | Place an image (PNG, JPG, BMP, TIFF, GIF, WMF) | Place Image and drag-and-drop take PNG, JPEG, WebP, BMP, TIFF, and still GIF; no WMF, which Pillow reads only on Windows | 🟡 |
 | PixScan (file, scanner, multi-pass stitch, camera calibration) | Single-photo file import in both frontends (synthetic photos tested); no scanner import, multi-pass stitching, or camera calibration profiles | 🟡 |
 | Offline design library (folders, tags, search, backup) | File → Library in both: search by name, category, and tag, filter by category, Insert or Open, save the selection with tags, a Recycle Bin, and Back Up / Restore Backup archives; `cutline library` on the command line; no thumbnails | ✅ |
@@ -170,7 +170,7 @@ either frontend is partial.
 | Test cut | Corner Test Cut, Test-Cut Matrix, Dial In a Material | ✅ |
 | Pause and cancel | Pause Cut and Cancel Cut, tested on a Cameo 4 | ✅ |
 | Feed and end position | After cutting (feed the sheet out by a distance, or return to start) in More Cut Options | ✅ |
-| Sketch pen and pen styles | The pen as a tool; no sketch fills | 🟡 |
+| Sketch pen and pen styles | The pen as a tool; sketch fills in Design; no pen styles | 🟡 |
 
 ## The cutter
 
@@ -184,8 +184,8 @@ either frontend is partial.
 | Cut over Bluetooth | Tested on a Cameo 4 | ✅ |
 | Firmware updates | Out of scope: the update protocol is undocumented and a bad write could brick the cutter; use Studio | ➖ |
 | Several cutters at once and machine naming (Business edition) | One at a time; no custom machine names | ❌ |
-| Media Layout View and Matrix Copy (Business edition) | — | ❌ |
-| Tiling a large design (Business edition) | — | ❌ |
+| Media Layout View and Matrix Copy (Business edition) | Matrix Copy in Send repeats the whole job in columns and rows with horizontal and vertical spacing, or fills the page inside an edge margin, with a preview and without registration marks, as in Studio; the design keeps one original. Copies stay on one sheet; there is no split across mats and no separate Media Layout view; not yet tried on a cutter | 🟡 |
+| Tiling a large design (Business edition) | File → Tile Design splits a design across sheets with overlap, a preview, and registration marks or plain cut files; not yet tried on a cutter | 🟡 |
 | Other cutters (Portrait, Curio) | Portrait 1–4 and every Cameo are known; a Cameo 4 and a Cameo 3 have cut registered Print & Cut sheets over USB (the Cameo 3 by a user report, 2026-12-10); no Portrait tried yet; no Curio | 🟡 |
 | Windows and macOS | Linux; a Windows installer for Windows 10 version 1903 or later (unsigned); no macOS package | 🟡 |
 | Help | Setup Guide and Troubleshoot a Cut | ✅ |
@@ -215,10 +215,9 @@ Not counted above, since Studio has no equivalent:
   size, curves, layers, placed images, text and kerf; a `.2mf` can carry one
   ([details](file-formats.md#stencilcraft-documents)). Non-default `strategy`,
   `fill`, and `raster` operation settings warn on load and round-trip intact.
-  Compressed `.svgz` files import through the SVG importer. Offline helper
-  modules `cutline/tiling.py` (tile splitting with overlap and separate marks),
-  `cutline/pattern_fill.py` (hatch/cross-hatch fills and wavy edges), and
-  `cutline/stencil_bridges.py` (punch points and stencil bridge gaps) are
+  Compressed `.svgz` files import through the SVG importer. Offline helpers
+  for wavy edges (`cutline/pattern_fill.py`) and for punch points and stencil
+  bridge gaps (`cutline/stencil_bridges.py`) are
   implemented and tested, not yet wired into the desktop UI. Raster trace
   helpers (`despeckle_mask`, `low_pass_mask`, `extract_palette`, and
   `color_mask`) are in `cutline/sticker_trace.py`, and the Qt Send preview

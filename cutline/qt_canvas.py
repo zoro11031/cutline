@@ -1,17 +1,16 @@
 """Qt drawing primitives for the physical sheet and Design workspace."""
 
-import math
-from math import floor
+from math import ceil, floor, log10
 
-from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGraphicsItem, QGraphicsScene, QGraphicsView, QHBoxLayout,
                                QSlider, QVBoxLayout, QWidget)
 
-from . import appearance, toolpath, toolpath_preview
+from . import appearance, toolpath, toolpath_preview, ui_tokens
 from .desktop_help import TOOL_PATH_HELP
 from .design_tools import COMMAND_ICONS, zoom_percent
-from .qt_controls import button, paint_icon, set_choices, styled_label
+from .qt_controls import button, draw_check_badge, paint_icon, set_choices, styled_label
 
 PREVIEW_MODES = ("Cut paths", "Print PDF", "Overlay")
 HALF_UNIT_TICK_PX = 4.0
@@ -46,9 +45,9 @@ def draw_contours(scene, contours, line, fill=Qt.BrushStyle.NoBrush):
     return None if path.isEmpty() else scene.addPath(path, line, fill if isinstance(fill, QBrush) else QBrush(fill))
 
 
-def draw_marks(scene, marks, *, ink=True, outline=False):
+def draw_marks(scene, marks, *, ink=True, outline=False, zones=True):
     hatch = QBrush(QColor(124, 108, 97, 115), Qt.BrushStyle.DiagCrossPattern)
-    for zone in marks.corner_zones():
+    for zone in marks.corner_zones() if zones else ():
         scene.addRect(rect(zone), QPen(Qt.PenStyle.NoPen), hatch)
     if outline:
         x, y = marks.origin_mm
@@ -126,8 +125,46 @@ def crosshair(scene, x, y, color, radius):
     scene.addLine(x, y - radius, x, y + radius, stroke)
 
 
+class MarkBadge(QGraphicsItem):
+    """A check result beside a mark, on its page-corner side, the same size at every zoom."""
+
+    RADIUS = 10
+
+    def __init__(self, found, box, colorblind):
+        super().__init__()
+        self.good, self.colorblind = found.matches, colorblind
+        right, down = found.outward
+        self.center = QPointF(right, down) * (self.RADIUS + 1)
+        self.setPos(box.x2 if right > 0 else box.x, box.y2 if down > 0 else box.y)
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
+        self.setZValue(1)
+        self.setToolTip(found.describe())
+
+    def boundingRect(self):
+        reach = self.RADIUS + 2
+        return QRectF(self.center.x() - reach, self.center.y() - reach, 2 * reach, 2 * reach)
+
+    def paint(self, painter, _option, _widget=None):
+        draw_check_badge(painter, self.center, self.RADIUS, self.good, self.colorblind, ring="white")
+
+
+def draw_found_mark(scene, found, colorblind):
+    """One measured mark: a badge, and for a mismatch the expected place (dashed) and the ink found."""
+    box = found.ink_box if found.matches else found.expected_box
+    if not found.matches:
+        line = pen(ui_tokens.check_color(False, colorblind), 2, dashed=True)
+        line.setCosmetic(True)
+        scene.addRect(rect(box), line)
+        if found.ink_box:
+            line = QPen(line)
+            line.setStyle(Qt.PenStyle.SolidLine)
+            scene.addRect(rect(found.ink_box), line)
+    scene.addItem(MarkBadge(found, box, colorblind))
+
+
 class SheetView(QGraphicsView):
     zoom_changed = Signal(int)
+    ZOOM_LIMITS = 0.2, 20       # times the fitted scale
 
     def __init__(self):
         super().__init__()
@@ -177,7 +214,7 @@ class SheetView(QGraphicsView):
     def zoom_by(self, factor, *, mouse=False):
         scale = self.transform().m11() * factor
         ratio = scale / self.fit_scale
-        if not 0.2 <= ratio <= 20:
+        if not self.ZOOM_LIMITS[0] <= ratio <= self.ZOOM_LIMITS[1]:
             return
         anchor = (self.ViewportAnchor.AnchorUnderMouse if mouse else self.ViewportAnchor.AnchorViewCenter)
         self.setTransformationAnchor(anchor)
@@ -212,8 +249,6 @@ class SheetView(QGraphicsView):
 class ZoomControls(QWidget):
     """The Craft apps' zoom strip: Fit and Center pills, then − slider + and the percentage."""
 
-    LOW, HIGH = 10, 1000    # the slider's range, in percent, on a log scale
-
     def __init__(self, canvas, *, fit_button=None):
         super().__init__()
         self.canvas = canvas
@@ -222,11 +257,13 @@ class ZoomControls(QWidget):
         row.setSpacing(2)
         small = appearance.METRICS["control_small"]
         self.fit_button = fit_button if fit_button is not None else button("Fit", canvas.fit)
-        self.center_button = button("Center", self.center)
+        self.center_button = button("Center", canvas.center_page)
         self.out_button = button("−", lambda: canvas.zoom_by(0.8))
         self.slider = QSlider(Qt.Orientation.Horizontal)
-        self.slider.setRange(round(100 * math.log10(self.LOW)), round(100 * math.log10(self.HIGH)))
-        self.slider.setMinimumWidth(16)   # shrinks first, so compact windows keep their size
+        # Hundredths of log10 of the zoom over the fitted one, so a step is the same change anywhere.
+        low, high = (100 * log10(limit) for limit in canvas.ZOOM_LIMITS)
+        self.slider.setRange(ceil(low), floor(high))
+        self.slider.setMinimumWidth(1)    # shrinks first, so compact windows keep their size
         self.slider.setMaximumWidth(110)
         self.slider.setProperty("role", "cutSlider")
         self.slider.valueChanged.connect(self.slide)
@@ -237,6 +274,7 @@ class ZoomControls(QWidget):
         for widget in (self.fit_button, self.center_button):
             widget.setFixedHeight(small)
             widget.setProperty("role", "statusPill")
+        self.center_button.setMinimumWidth(1)       # as the slider
         for widget in (self.out_button, self.in_button):
             widget.setFixedSize(small - 6, small)
             widget.setProperty("role", "flatTool")
@@ -248,23 +286,16 @@ class ZoomControls(QWidget):
             row.addWidget(widget)
         canvas.zoom_changed.connect(self.show_level)
 
+    def zoom_ratio(self):
+        return self.canvas.transform().m11() / self.canvas.fit_scale
+
     def show_level(self, percent):
         self.level.setText(f"{percent}%")
-        blocked = self.slider.blockSignals(True)
-        self.slider.setValue(round(100 * math.log10(max(self.LOW, min(self.HIGH, percent)))))
-        self.slider.blockSignals(blocked)
+        with QSignalBlocker(self.slider):
+            self.slider.setValue(round(100 * log10(self.zoom_ratio())))
 
     def slide(self, value):
-        current = max(1, self.canvas.actual_percent())
-        self.canvas.zoom_by(10 ** (value / 100) / current)
-
-    def center(self):
-        """Keep the zoom and bring the page (or the whole sheet) to the middle of the view."""
-        center_page = getattr(self.canvas, "center_page", None)
-        if center_page is not None:
-            center_page()
-        else:
-            self.canvas.centerOn(self.canvas.sceneRect().center())
+        self.canvas.zoom_by(10 ** (value / 100) / self.zoom_ratio())
 
 
 def _polyline(points):
@@ -445,7 +476,13 @@ class Preview(SheetView):
         self.follow_canvas()
 
     def resizeEvent(self, event):
-        super().resizeEvent(event)
+        # Resizing scrolls this view, which must not lead the canvas to the view this one had before:
+        # it is resized as it is shown, when the canvas's size changed while it was hidden.
+        following, self._following = self._following, True
+        try:
+            super().resizeEvent(event)
+        finally:
+            self._following = following
         self.follow_canvas()
 
     def paper(self, scene, page):
@@ -540,7 +577,7 @@ class Preview(SheetView):
 
     def toolpath_legend(self):
         """What the colors mean, and that a blocked job is blocked: (color, label, style, key) rows."""
-        if self.toolpath_item is None:
+        if self.toolpath_item is None or self.job is None:   # a job just dropped, its drawing not yet redone
             return ()
         # The cut colors say nothing of the checks, so the legend does.
         blocked = ((("#b55713" if self.colorblind else "#ae3332", toolpath_preview.BLOCKED_LABEL, self.colorblind, None),)
@@ -700,8 +737,7 @@ class Preview(SheetView):
             self.ensureVisible(rect(active_rect), 20, 20)
 
     def draw_job(self, scene, job, image):
-        good = "#1764ad" if self.colorblind else "#15784e"
-        bad = "#b55713" if self.colorblind else "#ae3332"
+        good, bad = (ui_tokens.check_color(value, self.colorblind) for value in (True, False))
         if not image:
             crowded = {hint["index"] for hint in job.mask_hints}
             skipped = set(job.skip)
@@ -726,7 +762,8 @@ class Preview(SheetView):
                         tint = QColor(48, 126, 165, 18)
                         scene.addRect(rect(box), QPen(Qt.PenStyle.NoPen), QBrush(tint))
         if job.registration:
-            draw_marks(scene, job.marks, ink=not image)
+            # Over a print, the keep-out hatching would hide the marks. It stays while the job has a problem.
+            draw_marks(scene, job.marks, ink=not image, zones=not image or bool(job.blocked))
             crosshair(scene, *job.marks.origin_mm, "#ad561b", 2.2)
         if self.toolpath_view and self.toolpath is not None:
             # The stream already carries the calibration and start shift.
@@ -741,17 +778,7 @@ class Preview(SheetView):
                 item.setPos(*offset)
         if image and job.registration and self.report:
             for found in self.report.marks:
-                credible = found.is_credible and (found.error_mm or 0) <= 0.5
-                color = good if credible else bad
-                if found.ink_box:
-                    scene.addRect(rect(found.ink_box), pen(color, 0.35, not credible))
-                    if self.colorblind:
-                        tag = scene.addSimpleText("OK" if credible else "!")
-                        tag.setBrush(QColor(color))
-                        tag.setScale(0.26)
-                        tag.setPos(found.ink_box.x, found.ink_box.y - 4)
-                if found.measured is not None:
-                    crosshair(scene, *found.measured, color, 1.5)
+                draw_found_mark(scene, found, self.colorblind)
 
 
 class ToolPathBar(QWidget):

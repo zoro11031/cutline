@@ -24,7 +24,6 @@ import json
 import math
 from pathlib import Path
 import zipfile
-import zlib
 
 from . import config, files, graphtec, presets, toolpath
 from .graphtec import CutSettings
@@ -308,8 +307,8 @@ def read(path) -> Package:
                 materials.append(material(raw, name))
     except TwoMFError:
         raise
-    # RuntimeError covers encrypted members, unknown compression and nesting too deep.
-    except (zipfile.BadZipFile, OSError, EOFError, RuntimeError, zlib.error) as exc:
+    # The archive errors include RuntimeError, which also covers JSON nested too deep.
+    except (OSError, *files.ARCHIVE_ERRORS) as exc:
         raise TwoMFError(f"Could not read the .2mf package: {exc}") from exc
     selected = manifest.get("selected")
     if len({preset.name for preset in materials}) != len(materials):
@@ -447,7 +446,8 @@ def from_send(project, studio3, mode, rows, edited, cutter):
     group's material, holder, on/off and order; groups by line or fill color (or by layer in a Studio3
     file) travel as `send`. `edited` is the selected material with Send's edits, packed first so it wins over
     the saved copy of the same name. A design also gets a Studio3 document beside its project when one can be
-    written, so releases that read only Studio3 still open it."""
+    written, so releases that read only Studio3 still open it. One with Score lines or uncut objects does not:
+    those releases read every outline in a Studio3 document as a cut."""
     from . import actions, editor_model, studio3_export
     rows = dict(rows or {})
     labels = {actions.CURRENT_SETTINGS, *actions.HOLDER_SETTINGS.values()}
@@ -470,9 +470,9 @@ def from_send(project, studio3, mode, rows, edited, cutter):
     elif mode in SEND_MODES and rows:
         send = (mode, tuple((key, material, holder, bool(on), order)
                             for key, (on, material, holder, order) in sorted(rows.items(), key=lambda kv: kv[1][3])))
-    if project is not None and studio3 is None:
+    if project is not None and studio3 is None and studio3_export.cuts_every_outline(project):
         try:
-            studio3, _ = studio3_export.document(project)
+            studio3, _ = studio3_export.document(project, images=False)
         except studio3_export.ExportError:
             studio3 = None   # the project alone: a version 2 package
     named = [material for _key, (_on, material, _holder, _order) in sorted(rows.items(), key=lambda kv: kv[1][3])

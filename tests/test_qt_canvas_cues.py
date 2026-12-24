@@ -4,10 +4,12 @@ import os
 from types import SimpleNamespace
 import unittest
 
+from cutline import job, sheet
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 try:
-    from PySide6.QtCore import QRectF
+    from PySide6.QtCore import QBuffer, QRectF
     from PySide6.QtGui import QColor, QImage, QPainter
     from PySide6.QtWidgets import QApplication, QGraphicsLineItem, QGraphicsPathItem, QGraphicsScene
     from cutline import qt_canvas
@@ -57,4 +59,29 @@ class QtCanvasCuesTests(unittest.TestCase):
         finally:
             painter.end()
         preview.close()
+        preview.deleteLater()
+
+    def marked_sheet(self):
+        """A job and a report on its print: the first mark in place, the second missing."""
+        plan = job.build()
+        marks = plan.marks
+        square, ell = marks.square, marks.ells[0]
+        found = [sheet.FoundMark("top-left square", (square.x, square.y), (square.x, square.y), square, "square", square.w),
+                 sheet.FoundMark("top-right L", (ell.corner_x, ell.corner_y), None, None, "ell", ell.length)]
+        size = plan.grid.sheet_w_mm, plan.grid.sheet_h_mm
+        return plan, sheet.SheetReport("print.pdf", 1, *size, 200, found)
+
+    def test_a_missing_mark_is_flagged_on_the_sheet(self):
+        plan, report = self.marked_sheet()
+        preview = qt_canvas.Preview()
+        blank = QImage(20, 20, QImage.Format.Format_RGB32)
+        blank.fill(QColor("white"))
+        data = QBuffer()
+        data.open(QBuffer.OpenModeFlag.WriteOnly)
+        blank.save(data, "PNG")
+        preview.show_job(plan)
+        preview.show_pdf(bytes(data.data()), (report.page_w_mm, report.page_h_mm), report)
+        badges = {item.good: item for item in preview.scene().items() if isinstance(item, qt_canvas.MarkBadge)}
+        self.assertEqual(set(badges), {True, False})
+        self.assertGreater(badges[False].x(), badges[True].x())
         preview.deleteLater()

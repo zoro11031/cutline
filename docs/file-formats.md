@@ -7,8 +7,10 @@ finding is dated and says how it was established.
 |---|---|
 | SVG | [SVG import](#svg-import) |
 | DXF | [DXF export](#dxf-export) |
+| Embroidery (PES, DST, EXP, JEF, XXX) | [Embroidery import](#embroidery-import) |
 | PixScan photos | [PixScan photos](#pixscan-photos) |
 | `.2mf` packages | [`.2mf` packages](#2mf-packages) |
+| Tiled Print & Cut ZIP | [Tiled Print & Cut files](#tiled-print--cut-files) |
 | Silhouette Studio `.studio3` | [Silhouette Studio documents](#silhouette-studio-documents), [Writing `.studio3` documents](#writing-studio3-documents) |
 | StencilCraft `.stencilcraft` | [StencilCraft documents](#stencilcraft-documents) |
 
@@ -28,6 +30,46 @@ marks are recognized by their shape.
 explicit millimeter units. Studio 5.0.556.1 opened one about 2.84% too large
 (2026-11-08). The cause wasn't isolated, so the writer is not compensated;
 Export Studio3 File (below) is the way to hand Studio a design without DXF.
+
+## Embroidery import
+
+Cutline reads PES, DST, EXP, JEF, and XXX, the formats Silhouette Studio
+Designer Edition Plus opens according to
+[Silhouette School's file type list](https://www.silhouetteschoolblog.com/2016/10/silhouette-studio-file-types.html)
+(2016-10, read 2026-12-24). Silhouette's own edition list says only "select
+embroidery format files". The code is `cutline/embroidery.py`.
+
+An embroidery file is a list of needle moves in 0.1 mm steps. A line is drawn
+through each run of stitches. It ends at a jump, a trim, or a thread change, so
+the thread between two parts of a design is not cut. A run that returns to its
+first point without touching any other point twice is a closed outline; an
+applique placement line is usually one. Each thread is a layer named `Color 1`,
+`Color 2`, and so on. Fill and satin stitches import as dense zigzags, so delete
+them in Design and keep the lines to cut.
+
+| Format | Thread colors |
+|---|---|
+| PES | The thread list in versions 5 to 10, or the nearest of Brother's 64 threads in other versions |
+| JEF | Janome's 78 threads |
+| XXX | Stored in the file |
+| DST, EXP | None stored. Each thread gets one of eight colors in turn |
+
+DST stores a stitch over 12.1 mm as a jump followed by a stitch, which cannot
+be told apart from a travel move. Such a stitch is left out, and the import
+reports how many single stitches it left out. Sequins are not imported.
+
+The record layouts and palettes follow
+[pystitch](https://pypi.org/project/pystitch/) 1.0.1 (MIT License). Cutline has
+its own reader because pystitch reads as much of a damaged file as it can, and a
+design that stops halfway would be cut that way. On 2026-12-24, 240 random
+designs written by pystitch in the five formats gave the same points in Cutline
+as in pystitch, and the same colors in PES, JEF, and XXX. No file from a
+digitizing program has been tried, and no import has been compared with Studio.
+
+Files over 20 MiB, 1,000 thread changes, 100,000 lines, or 1,000,000 needle
+moves are refused. So is a file that ends before its stitches do, has an unknown
+stitch command, or points outside itself. EXP has no end mark, so a file cut
+short between two stitches cannot be detected.
 
 ## PixScan photos
 
@@ -56,7 +98,9 @@ current Send configuration:
 the selected material with Send's edits, every saved material a group
 uses, and a design's layers with the material, holder, order and on/off
 switch their Send group has. A design also gets a Studio3 document beside
-it when Export Studio3 File can write one, so the package stays version 1.
+it when Export Studio3 File can write one, so the package stays version 1. A
+design with Score lines does not, because earlier releases cut every outline in
+a Studio3 document.
 `cutline pack DESIGN OUT.2mf --material NAME` writes one from the command
 line, from a Studio3 file or a Cutline design.
 
@@ -95,6 +139,20 @@ settings is reused, any other is saved as derived and renamed "Name
 (imported)" if the name is taken, and no saved preset is changed. Tested
 marks are not exported (2026-12-12).
 
+## Tiled Print & Cut files
+
+A Print & Cut ZIP from **Tile Design** has the layout of any other: `print.pdf`,
+`registration.json`, and `sheet-N.svg` for each sheet. Three things differ in
+`registration.json`:
+
+- `tiles` gives the number of `rows` and `columns` and the `overlap` in mm. Only
+  a design file with `tiles` may list more than one sheet.
+- Each entry in `sheets` has `tile`, its row and column counted from 1.
+- `cards`, the number of cut paths, is 0 for a sheet that only prints. At least
+  one sheet must have cut paths.
+
+Cutline 0.9.0 and earlier refuse a tiled file with more than one sheet.
+
 ## Silhouette Studio documents
 
 **`.studio3`** is Studio's native document, and the only format the free
@@ -114,11 +172,89 @@ and `cutline export-studio3 DESIGN OUT.studio3` use it through
 curves, exactly through rotation and flips; other objects go as the outlines
 Cutline cuts. Line color, width and fill carry over, Cut and None become cut
 on or off per line color, hidden objects and layers stay out, and a no-cut
-layer's objects go uncut. Score, a line color both cut and not cut, objects
+layer's objects go uncut. Score lines go with cutting off, in a line color no
+other object uses, and the export names that color so the scoring action can be
+chosen in Studio's Send (see [Score lines](#score-lines-2026-12-24)). A line
+color both cut and not cut, objects
 above or left of the page, and mats other than the CAMEO 12×12 and 12×24 are
-refused by name. Registration marks, text as text, images, fills other than a
-plain color, and layers are not written yet; the export says which it left
-out.
+refused by name. Placed images go in stacking order, turned and flipped, with
+their image effects applied. One with a cut outline goes as Cutline prints it: a
+300 dpi image trimmed to the outline and its bleed, under the outline. Text as
+text, shadows, fills other than a plain color, and layers are not written yet;
+the export says which it left out.
+
+## GSD drawings
+
+**`.gsd`** is the drawing format of Graphtec ROBO Master and the first
+Silhouette software. `gsd.py` reads it; nothing writes it. No official
+description was found. The record layout and the shape type numbers come from the
+[Inkscape wiki](https://wiki.inkscape.org/wiki/GSD), and the rest was worked out
+from real files (2026-12-24).
+
+### Records
+
+The file starts with `GRAPHTEC PRT&CUT` and a 128-byte header. The number at
+`0x10` was 3 or 6 in the files read, with no difference in the shapes. Records
+follow, little-endian: tag (u16), value type (u8), count (u8), then the values.
+
+| Type | Value |
+|---|---|
+| 0 | None; the count byte is the value |
+| 1, 2, 3 | 8-, 16-, 32-bit integer |
+| 4 | 64-bit float |
+| 5 | Text |
+
+| Tag | Meaning |
+|---|---|
+| `0301` | Number of shapes, without rounded rectangles' corner arcs |
+| `0302`, `0303` | Lower left and upper right of the page |
+| `0400` | Start of a shape |
+| `0401` | Shape type: 0 line, 1 polyline, 4 arc, 5 curve, 6 text, 7 rectangle, 9 rounded rectangle |
+| `0404` | Line color, red in the low byte |
+| `040A` | Point: line ends, rectangle corners, an arc's center and major axis |
+| `040C` | Polyline vertex (x, y, and a third value that was always 0) |
+| `040E`, `0412`, `0417` | Curve control points, knots and degree (always 3) |
+| `0414`, `0415` | Arc start and end parameters in radians; axis ratio |
+| `0416` | 1 for a closed polyline or a whole ellipse |
+| `0440` to `0443` | Corners of the shape's bounds |
+| `0444` | Rotation in degrees, already applied to the coordinates |
+
+Coordinates are millimeters with Y up. Arcs run counterclockwise, and one whose
+end is at or before its start continues into the next turn. An arc's bounds are
+those of the whole ellipse. A rounded rectangle is followed by four arcs with two
+extra points each, where the corner meets the sides. The radius stored beside them
+did not reach the sides in any of the three examples (up to 4 mm off), so the
+corners are drawn through the points instead. No picture of these corners was
+available to compare, so the import asks for them to be checked.
+
+Settings, registration marks and grouping follow the shapes and are not read.
+A record there (`0B05`) is followed by a file name without a tag, so the
+records cannot be walked to the end without treating it separately.
+
+### Method
+
+32 files from two free download sites were read: about 12,000 shapes covering all
+seven types. They are free for personal use but may not be passed on, so they
+are not in the repository and the tests build their own files.
+
+- Three have an SVG of the same design, with as many paths as Cutline joins from
+  the GSD (71, 144 and 57). In two, every end point and control point matches
+  the SVG to 0.0001 mm. In the third the artwork differs by about 3 mm between
+  the two files.
+- Every line, polyline, curve and rectangle fits the bounds stored with it to
+  0.02 mm, and every ellipse to 0.04 mm.
+- Arc direction, rotation and colors were compared by eye with the author's
+  pictures of the same files.
+
+### Limits
+
+- Text is left out and reported. A file with only text is refused.
+- Other shape types, such as placed pictures, and fields not seen in these files
+  are refused by name.
+- No GST file was available, so GST is not read.
+- A shape that lies outside its stored bounds, a wrong shape count, or a record that runs
+  past the end of the file is refused as damage. Files are limited to 20 MiB and
+  100,000 shapes.
 
 ## Writing `.studio3` documents
 
@@ -247,6 +383,14 @@ writer writes. The square's re-save is committed and tested. No such document ha
 The writer leaves the map alone unless some Style has `cut=False`, so documents where everything is cut are
 unchanged.
 
+#### Score lines (2026-12-24)
+
+Each entry of the table holds an action beside its material and tool, twice, right after `auto`: `no_action`, or
+`unknown` in saves by some other releases. Those two are the only values in the repository's 74 Studio files and 7
+public Card Maker templates, so what Studio writes for a Score action is not known, and the writer does not guess
+one. It switches the Score lines' color off instead, which leaves them uncut until someone turns the color on and
+picks an action. A Studio save with one color set to a scoring action would settle it.
+
 ### Per-save identifiers
 
 Five ids (document x4, layer group x3 incl. `@surf:<id>`, Layer 1, Layer 0, root object) and root_uuid
@@ -346,13 +490,43 @@ as a path, which Studio does not cut, and which Cutline therefore skips. A rotat
 45° clockwise sample has a = c and b = −d. Cutline opens images in Design as placed images, moved, scaled,
 turned and flipped as saved, and leaves out a slanted one (axes not at right angles) with a note.
 
+Compared byte by byte with a Polygon record, an image's record differs only here (2026-12-24; offsets from the
+properties block's start):
+
+| Offset | Polygon | Image |
+|---|---|---|
+| +0x05 | `02` | `01` |
+| +0x10 | `00 01`, line color, width, cut style | 12 zero bytes: no line |
+| fill | `00`, or `01` and a color | `05`, u32 length, the key |
+| 10 bytes after the fill | `01` | `00` (unexplained) |
+| +0xB0 for a Polygon | `00` | `01`, 9 x f32 taking image pixels to the −1..1 square: 2/width, 0, −1, 0, 2/height, −1, 0, 0, 1 |
+
+After the 3x3 matrix come the center and then a, c, b, d. The writer gives the same bytes as Studio for the four
+saved images, apart from the serial and id, the byte after the transform (`01` in three saves, `02` in one), and
+the last bit of some rotated coordinates.
+
+The table entry was checked against three more files: two older saves with JPEGs, shared by a planner blog
+(Studio 3), and one from the MIT-licensed [shadow-garage](https://github.com/spuder/shadow-garage) with a transparent
+PNG (5.0.539). They are not in the repository. After the size and resolution, 32, 0, 992 and a zero byte are the same
+in all of them, whatever the image, and 8 zero bytes follow the file. A key is `name_number`, or 32 hex digits with
+the file name `unknown`; the writer uses the second form, with random digits, which shadow-garage reports Studio
+5.0.539 opens. Studio has not opened a file with an image Cutline wrote.
+
 ### Limits
 
+- The PNG thumbnail and cutter preview do not show placed images until Studio saves the file.
 - The cutter preview (section 0x28) and the PNG thumbnail match Studio's placement and
   style but not its pixels.
 - Every shape takes the template's layer and its material, action and tool settings; line color,
-  width, fill and cut on/off come from its Style. Text and images are not written; registration marks are
+  width, fill and cut on/off come from its Style. Text is not written; registration marks are
   written only in the three-mark pattern with Card Maker's 5 mm square.
+- The document's list of what it uses (the `@all :` block, the eighth in the root block) stays as in the
+  template: one black line and no fill. In Studio's own files it names the line colors (`@line:`), fill colors
+  (`@fill:`), and, when there are images, `@noli:` and `@text:` for no line and a picture fill. Studio rebuilds
+  it: two colored rectangles written with the template's list opened in 5.0.414, and its save listed their
+  colors. That has not been seen with an image. No sample settles the order of more than two colors.
+- With registration marks on, Studio's saved cut commands also hold the mark search. The written ones hold only
+  the shapes. (Both compared 2026-12-24.)
 - Only Studio 5.0.414 was studied, and no written document has been cut on a cutter.
 
 ## StencilCraft documents
@@ -556,8 +730,8 @@ text (see Text).
 
 StencilCraft has no field for Page Setup's registration marks (its only
 registration setting prints its own sheet, 12 mm larger than the board on every
-side; see Registration marks), line styles, shadows or the cutting mat. They are not
-written, and the save's notes name each one (Save As in both windows,
+side; see Registration marks), line styles, shadows or the cutting mat, and
+sketch fills are saved as their outlines only. They are not written, and the save's notes name each one (Save As in both windows,
 `cutline export`); a dashed or dotted line is written solid.
 
 ### Round trips
@@ -626,7 +800,8 @@ italic style, no letter nudges, vertical text, underline, weld, kerning off or
 turn since layout, and Cutline's own outline of it (Pango) lands within 0.1 mm of
 StencilCraft's stored outline (StencilCraft's example "Cut me" in DejaVu Sans
 36 pt: 0.07 mm; "Ab" in DejaVu Serif Bold 48 pt: 0.02 mm). Otherwise it stays an
-outline and the notes say why. Unchanged text is written back exactly. Text
+outline and the notes say why. Cutline text that is underlined
+or in mixed styles is written as its outline. Unchanged text is written back exactly. Text
 edited in Cutline is written as StencilCraft live text (string, font, size,
 spacing, alignment, and the anchor at the first line's baseline, computed from
 Cutline's layout: an edit of "Cut me" to "Cut you" kept the anchor at 15, 120 mm

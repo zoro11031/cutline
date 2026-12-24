@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
-ABI_VERSION = 2
+ABI_VERSION = 4
 
 # Status codes of the raster, sheet, PixScan and trace entry points. The other
 # modules number their codes differently; each caller keeps its own table.

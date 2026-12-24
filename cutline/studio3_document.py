@@ -1,5 +1,5 @@
 """Write Silhouette Studio 5 `.studio3` documents: any number of shapes, closed and open
-paths, cubic Beziers, compound paths, a page size and the 12x12 or 12x24 mat.
+paths, cubic Beziers, compound paths, placed PNG images, a page size and the 12x12 or 12x24 mat.
 
 A shape is a sequence of `studio3_paths.Outline` subpaths (several make a compound path) in
 page millimeters, y down, with handles as offsets from their vertex, the same form
@@ -9,7 +9,6 @@ describes them. Sections Studio derives from geometry come from studio3_derived.
 """
 from __future__ import annotations
 
-import array
 import base64
 import ctypes
 import dataclasses
@@ -20,10 +19,9 @@ import secrets
 import struct
 from pathlib import Path
 
-from . import _native
 from . import studio3_derived as derived
 from .studio3 import MAGIC, Studio3Error
-from .studio3_paths import Outline, Vertex, encode_path
+from .studio3_paths import Outline, PlacedImage, Vertex
 
 TEMPLATE = Path(__file__).parent / "assets" / "studio3" / "one-polygon.studio3"
 
@@ -45,6 +43,17 @@ LINE_RGBA = 0x12        # 4 x f32 line color, 0..1 (the template's: black)
 LINE_WIDTH = 0x26       # f32 line width in mm / 100 (2 pt is 0.0070556; the template's: 0, a hairline)
 FILL = 0x6C             # after the 2nd "rounded": 00 no fill, or 01 then 4 x f32 RGBA (16 more bytes)
 FILL_BLOCKS = (0x5, 0xB)  # the two blocks inside the properties block that enclose FILL, each [tag][u32 len]
+# A placed image's record is the Polygon record with these differences (Studio 5.0.556.1 saves, 2026-12-10), which
+# give Studio's own bytes for each of the four image fixtures:
+TYPE = 0x5              # 01 where a Polygon has 02
+LINE = 0x10             # where the line color, width and cut style start: absent, so 12 zero bytes
+FILL_FLAG = FILL + 0xB  # 00 where a Polygon has 01 (unexplained)
+FILL_MATRIX = 0xB0      # a Polygon has 00; an image 01 then 9 x f32, image pixels -> the -1..1 square
+IMAGE_FILL = 5          # at FILL, then the u32-prefixed key of the image in section 0x18
+IMAGE_SQUARE = ((-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0))   # the frame, in Studio's order
+IMAGE_DPI = 300         # as Studio 5 stores for every image, whatever the file says
+# The three u64 after an image's size and resolution, the same in every sample (unexplained).
+IMAGE_FIELDS = (32, 0, 992)
 # Cut on/off is per line color, in the table Send's "Cut by Line Color" adds to the cut-settings map (cutline#6):
 CUT_MAP = 0x1023        # cut-settings map: 01 [u32 len] [u32 mode] 00 [u32 entries - 1], entries, current key
 CUT_MODE_BY_LINE = 2    # the map's mode after "Cut by Line Color" (the template's 4 is Standard)
@@ -78,12 +87,6 @@ def _f(v):
     except (TypeError, ValueError, OverflowError):
         pass
     raise Studio3Error(f"coordinate {v!r} is not a finite f32 number")
-
-
-def _handle(h, flip):
-    if h is None:
-        return b"\x00"
-    return b"\x01" + _f(h[0]) + _f(-h[1] if flip else h[1])
 
 
 @dataclasses.dataclass(frozen=True)
@@ -123,30 +126,15 @@ def _style_bytes(style):
     return _rgba(style.line_rgba, "line_rgba"), struct.pack("<f", w / 100), fill
 
 
-def _all_valid(shape):
-    """True when every subpath has two vertices and every point and handle is two finite f32 values."""
-    values = []
-    for sp in shape:
-        if len(sp.vertices) < 2:
-            return False
-        for v in sp.vertices:
-            for xy in (v.point, v.incoming, v.outgoing):
-                if xy is not None:
-                    if len(xy) != 2:
-                        return False
-                    values += (xy[0], xy[1])
-    return _packed(values) is not None
-
-
 def _check_values(shape):
     """Raise for the first invalid value of the shape, in the order the shape lists them."""
     if not shape:
         raise Studio3Error("a shape needs at least one subpath")
-    if _all_valid(shape):
-        return
     for sp in shape:
         if len(sp.vertices) < 2:
             raise Studio3Error("a subpath needs at least two vertices")
+        if type(sp.closed) is not bool:
+            raise Studio3Error("A Studio3 subpath needs an open or closed flag and at least two vertices.")
         for v in sp.vertices:
             for xy in (v.point, v.incoming, v.outgoing):
                 if xy is not None:
@@ -155,237 +143,54 @@ def _check_values(shape):
                     _f(xy[0]), _f(xy[1])
 
 
-def _check_shape(shape, box=None):
-    """Every value is checked here, before derived code reads any of it. A caller that has already
-    validated the shape passes its `box`."""
-    if box is None:
+def _flat(shape):
+    """(the shape as a studio3_derived.Flat, its box). Every value is checked here, before anything reads it."""
+    if not shape or any(len(sp.vertices) < 2 or type(sp.closed) is not bool for sp in shape):
         _check_values(shape)
-        box = _bounds(shape)
+    try:
+        flat = derived.flatten(_plain([shape]))
+        box = derived.bounds(flat)
+    except (TypeError, ValueError, OverflowError) as e:
+        _check_values(shape)                       # names the value
+        raise Studio3Error(f"a shape could not be read: {e}") from e
     # The box at section 0x30 is u32 cutter units: content may run off the page's right or bottom
     # (sample 18) but not above or left of it. shortcut: Studio's handling of negative coordinates
     # is unsampled, so they are refused rather than guessed.
     x0, y0, x1, y1 = box
     if x0 < 0 or y0 < 0 or max(x1, y1) * derived.UNITS >= 2 ** 32:
         raise Studio3Error(f"shape box {x0, y0, x1, y1} mm lies outside 0 .. 2**32/{derived.UNITS} mm")
-
-
-_DOC_STATUS = {
-    -1: "a required pointer was null",
-    -2: "the shape data was invalid",
-    -3: "a coordinate is not a finite f32 number",
-    -4: "the shape exceeds a size limit",
-    -5: "the native library hit an internal error",
-}
-_STATUS_NON_FINITE = -3
-_doc_bound = None
-
-
-def _native_doc_lib():
-    global _doc_bound
-    lib = _native.require()
-    if _doc_bound is not lib:
-        try:
-            shape_args = [
-                ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p,
-                ctypes.c_size_t, ctypes.c_void_p,
-                ctypes.c_size_t, ctypes.c_void_p,
-            ]
-            fn = lib.cutline_core_studio3_doc_pack_local_geometry
-            fn.argtypes = shape_args + [ctypes.c_uint8, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t)]
-            fn.restype = ctypes.c_int32
-            fn = lib.cutline_core_studio3_doc_pack_page_path
-            fn.argtypes = shape_args + [ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t)]
-            fn.restype = ctypes.c_int32
-            fn = lib.cutline_core_studio3_doc_bounds
-            fn.argtypes = shape_args + [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8)]
-            fn.restype = ctypes.c_int32
-            fn = lib.cutline_core_studio3_doc_pack_transform
-            fn.argtypes = [ctypes.c_double] * 4 + [ctypes.c_void_p, ctypes.c_size_t]
-            fn.restype = ctypes.c_int32
-            fn = lib.cutline_core_studio3_doc_pack_root_bbox
-            fn.argtypes = [ctypes.c_uint8] + [ctypes.c_double] * 4 + [ctypes.c_void_p, ctypes.c_size_t]
-            fn.restype = ctypes.c_int32
-            fn = lib.cutline_core_studio3_doc_pack_f32s
-            fn.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t]
-            fn.restype = ctypes.c_int32
-        except AttributeError:
-            raise _native.NativeMissing(_native.MISSING_MESSAGE) from None
-        _doc_bound = lib
-    return lib
-
-
-def _arr_ptr(arr):
-    return arr.buffer_info()[0] if len(arr) else None
-
-
-def _flatten_shape(shape, flip_y=False):
-    """Flatten a shape into (sub_counts, sub_closed, v_flags, coords) arrays for native calls,
-    or None if any subpath or vertex has invalid structure or non-numeric coordinates."""
-    sub_counts = array.array("Q")
-    sub_closed = array.array("B")
-    v_flags = array.array("B")
-    coords_list = []
-    try:
-        for sp in shape:
-            if type(sp.closed) is not bool:
-                return None
-            verts = sp.vertices
-            sub_counts.append(len(verts))
-            sub_closed.append(1 if sp.closed else 0)
-            for v in verts:
-                p = v.point
-                if p is None or len(p) != 2:
-                    return None
-                coords_list.append(p[0])
-                coords_list.append(-p[1] if flip_y else p[1])
-                flags = 0
-                hi = v.incoming
-                if hi is not None:
-                    if len(hi) != 2:
-                        return None
-                    flags |= 1
-                    coords_list.append(hi[0])
-                    coords_list.append(-hi[1] if flip_y else hi[1])
-                ho = v.outgoing
-                if ho is not None:
-                    if len(ho) != 2:
-                        return None
-                    flags |= 2
-                    coords_list.append(ho[0])
-                    coords_list.append(-ho[1] if flip_y else ho[1])
-                v_flags.append(flags)
-        coords = array.array("d", coords_list)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return sub_counts, sub_closed, v_flags, coords
-
-
-def _native_pack_buf(fn_name, flat, flip_y=None):
-    lib = _native_doc_lib()
-    sub_counts, sub_closed, v_flags, coords = flat
-    ptr = ctypes.c_void_p()
-    size = ctypes.c_size_t()
-    args = (
-        len(sub_counts), _arr_ptr(sub_counts), _arr_ptr(sub_closed),
-        len(v_flags), _arr_ptr(v_flags),
-        len(coords), _arr_ptr(coords),
-    )
-    if flip_y is not None:
-        args = args + (flip_y,)
-    status = getattr(lib, fn_name)(*args, ctypes.byref(ptr), ctypes.byref(size))
-    if status == _STATUS_NON_FINITE:
-        return None
-    if status != 0:
-        _native.raise_status("Studio3 document packing", status, _DOC_STATUS)
-    try:
-        return ctypes.string_at(ptr.value, size.value) if size.value else b""
-    finally:
-        if ptr.value:
-            lib.cutline_core_free_buffer(ptr, size.value)
-
-
-def _native_bounds(flat):
-    """Returns (ok, box_or_None). ok is False when a coordinate is non-finite or overflows f32."""
-    lib = _native_doc_lib()
-    sub_counts, sub_closed, v_flags, coords = flat
-    out_box = array.array("d", [0.0, 0.0, 0.0, 0.0])
-    has_bounds = ctypes.c_uint8(0)
-    status = lib.cutline_core_studio3_doc_bounds(
-        len(sub_counts), _arr_ptr(sub_counts), _arr_ptr(sub_closed),
-        len(v_flags), _arr_ptr(v_flags),
-        len(coords), _arr_ptr(coords),
-        out_box.buffer_info()[0], ctypes.byref(has_bounds),
-    )
-    if status == _STATUS_NON_FINITE:
-        return False, None
-    if status != 0:
-        _native.raise_status("Studio3 bounds", status, _DOC_STATUS)
-    return True, (tuple(out_box) if has_bounds.value else None)
-
-
-def _packed(values):
-    """The values as little-endian f32 bytes, or None when any is not a finite f32 number (callers then take the
-    per-value path, which raises the error)."""
-    try:
-        arr = array.array("d", values)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    n = len(arr)
-    if n == 0:
-        return b""
-    lib = _native_doc_lib()
-    out = ctypes.create_string_buffer(4 * n)
-    status = lib.cutline_core_studio3_doc_pack_f32s(arr.buffer_info()[0], n, out, 4 * n)
-    if status == _STATUS_NON_FINITE:
-        return None
-    if status != 0:
-        _native.raise_status("Studio3 float32 packing", status, _DOC_STATUS)
-    return out.raw
-
-
-def _local_geometry(shape) -> bytes:
-    fast = _local_geometry_fast(shape)
-    return _local_geometry_slow(shape) if fast is None else fast
-
-
-def _local_geometry_fast(shape):
-    flat = _flatten_shape(shape, flip_y=True)
-    if flat is None:
-        return None
-    return _native_pack_buf("cutline_core_studio3_doc_pack_local_geometry", flat, flip_y=0)
-
-
-def _page_path(shape, flat=None) -> bytes:
-    if flat is None:
-        flat = _flatten_shape(shape)
-    if flat is not None and all(count >= 2 for count in flat[0]):
-        packed = _native_pack_buf("cutline_core_studio3_doc_pack_page_path", flat)
-        if packed is not None:
-            return packed
-    return encode_path(shape)
-
-
-def _local_geometry_slow(shape) -> bytes:
-    """The object's own geometry. Local coordinates are (x, -y) and the transform
-    written next to it flips y back, which is the convention Studio itself uses."""
-    subs = b""
-    for sp in shape:
-        verts = b"".join(
-            b"\x01" + struct.pack("<I", 4 + 8 + len(hi) + len(ho) + 3) + _f(v.point[0]) + _f(-v.point[1]) + hi + ho + b"\x00" * 3
-            for v in sp.vertices
-            for hi, ho in [(_handle(v.incoming, True), _handle(v.outgoing, True))])
-        body = struct.pack("<Bi", 1 if sp.closed else 0, len(sp.vertices) - 1) + verts
-        subs += b"\x01" + struct.pack("<I", 4 + len(body)) + body
-    body = struct.pack("<i", len(shape) - 1) + subs
-    return b"\x01" + struct.pack("<I", 4 + len(body)) + body
+    return flat, box
 
 
 def _plain(shapes):
     """Shapes in derived.py's plain form."""
-    return [[(sp.closed, [(v.point[0], v.point[1], v.incoming, v.outgoing) for v in sp.vertices]) for sp in s]
-            for s in shapes]
+    return [[(sp.closed, [(*v.point, v.incoming, v.outgoing) for v in sp.vertices]) for sp in s] for s in shapes]
 
 
-def _bounds(shape, flat=None):
-    """Tight box of the drawn outline (curve extremes, not handle tips), as Studio computes it."""
-    if flat is None:
-        flat = _flatten_shape(shape)
-    if flat is not None:
-        ok, box = _native_bounds(flat)
-        if ok:
-            return box
-    return derived.bounds(_plain([shape]))
+def _local_geometry(shape, flat) -> bytes:
+    """The object's own geometry. Local coordinates are (x, -y) and the transform
+    written next to it flips y back, which is the convention Studio itself uses."""
+    flip = 1
+    if 0.0 in flat.coords:
+        # Negated here: an integer 0 stays 0.0 in the file, where a float 0.0 becomes -0.0.
+        def down(pair):
+            return None if pair is None else (pair[0], -pair[1])
+        flat = derived.flatten([[(sp.closed, [(*down(v.point), down(v.incoming), down(v.outgoing))
+                                              for v in sp.vertices]) for sp in shape]])
+        flip = 0
+    return derived.native_buffer("Studio3 document packing", "doc_pack_local_geometry", flat, flip)
 
 
-def _transform(shape, box=None) -> bytes:
-    x0, y0, x1, y1 = _bounds(shape) if box is None else box
+def _page_path(flat) -> bytes:
+    """The shape in page space, the bytes studio3_paths.encode_path gives."""
+    return derived.native_buffer("Studio3 document packing", "doc_pack_page_path", flat)
+
+
+def _transform(box) -> bytes:
     # 3x3 matrix mapping local (x, -y) back to page (x, y), then the box as center and
     # the two transformed half-axes, then Studio's 5 trailing bytes.
-    lib = _native_doc_lib()
     out = ctypes.create_string_buffer(60)
-    status = lib.cutline_core_studio3_doc_pack_transform(x0, y0, x1, y1, out, 60)
-    if status != 0:
-        _native.raise_status("Studio3 transform", status, _DOC_STATUS)
+    derived.check("Studio3 transform", derived.native_lib().cutline_core_studio3_doc_pack_transform(*box, out, 60))
     return out.raw
 
 
@@ -441,9 +246,42 @@ class _Template:
         self.next_serial = 1 + max(struct.unpack_from("<Q", d, o)[0]
                                    for o in (self.path_end + 1, 0xA0D, 0xF9C, ROOT_OBJ + 0x315))
 
-    def record(self, shape, serial: int, style: Style = Style(), by_line=False, box=None, flat=None) -> bytes:
+    def image_record(self, image: PlacedImage, size, key: bytes, serial: int, by_line=False) -> bytes:
+        """A placed image: the frame Studio fills with it, drawn without a line, so never cut."""
+        d, p = self.d, self.props
+        _require(d[p + TYPE] == 2 and d[p + FILL_FLAG] == 1 and d[p + FILL_MATRIX] == 0, "style before an image")
+        rounded = struct.pack("<I", 7) + b"rounded"
+        head = bytearray(d[RECORD:p + LINE])
+        head[p - RECORD + TYPE] = 1
+        w, h = size
+        fill = bytes([IMAGE_FILL]) + struct.pack("<I", len(key)) + key
+        head += (bytes(12) + rounded + b"\x01" + rounded + fill + d[p + FILL + 1:p + FILL_FLAG] + b"\x00"
+                 + d[p + FILL_FLAG + 1:p + FILL_MATRIX] + b"\x01"
+                 + struct.pack("<9f", 2 / w, 0, -1, 0, 2 / h, -1, 0, 0, 1) + d[p + FILL_MATRIX + 1:self.geom])
+        grow = len(head) - (self.geom - RECORD)
+        for b in FILL_BLOCKS:
+            struct.pack_into("<I", head, p - RECORD + b + 1, _u32(head, p - RECORD + b + 1) + grow)
+        a, b, tx, c, e, ty = image.matrix
+        square = derived.flatten([[(True, [(u, v, None, None) for u, v in IMAGE_SQUARE])]])
+        page = derived.flatten([[(True, [(a * u + b * v + tx, c * u + e * v + ty, None, None)
+                                         for u, v in IMAGE_SQUARE])]])
+        geom = derived.native_buffer("Studio3 document packing", "doc_pack_local_geometry", square, 0)
+        xf = struct.pack("<15f", *image.matrix, 0, 0, 1, tx, ty, a, c, b, e)
+        path = _page_path(page)
+        tail = bytearray(d[self.path_end:self.rec_end])
+        tail[self.id_at - self.path_end:self.id_at - self.path_end + 32] = secrets.token_hex(16).encode()
+        struct.pack_into("<Q", tail, 1, serial)
+        mode = bytearray(d[self.xform + 60:self.path])
+        if by_line:
+            mode[0] = 1          # as for a shape; Studio's image saves hold either value
+        rec = head + geom + xf + mode + path + tail
+        struct.pack_into("<I", rec, 1, len(rec) - 1)
+        struct.pack_into("<I", rec, 7, len(head) + len(geom) - 7)      # the properties block, from its length on
+        return bytes(rec)
+
+    def record(self, shape, flat, box, serial: int, style: Style = Style(), by_line=False) -> bytes:
         d = self.d
-        geom, xf, path = _local_geometry(shape), _transform(shape, box), _page_path(shape, flat)
+        geom, xf, path = _local_geometry(shape, flat), _transform(box), _page_path(flat)
         head = bytearray(d[RECORD:self.geom])
         line, width, fill = _style_bytes(style)
         p = self.props - RECORD
@@ -466,8 +304,39 @@ class _Template:
         return bytes(rec)
 
 
+def _png_size(image):
+    """(width, height) in pixels of a placed image's PNG; its place on the page is checked too."""
+    data = image.data
+    if not isinstance(data, bytes) or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR" or len(data) < 33:
+        raise Studio3Error(f"{image.name} is not a PNG image")
+    size = struct.unpack_from(">2I", data, 16)
+    if not all(size):
+        raise Studio3Error(f"{image.name} has no pixels")
+    if len(image.matrix) != 6:
+        raise Studio3Error(f"{image.name} needs six numbers to place it")
+    for v in image.matrix:
+        _f(v)
+    a, b, _tx, c, d, _ty = image.matrix
+    if a * d == b * c:
+        raise Studio3Error(f"{image.name} has no area on the page")
+    return size
+
+
+def _image_table(images) -> bytes:
+    """Section 0x18: 01, u64 length, i64 entries - 1, then the entries. `images` holds (key, size, PNG bytes)."""
+    entries = b""
+    for key, size, data in images:
+        name = b"unknown"      # as Studio 5.0.539 stores an image whose key is 32 hex digits
+        about = struct.pack("<Q", len(name)) + name + struct.pack("<6Q", *size, IMAGE_DPI, *IMAGE_FIELDS) + b"\x00"
+        body = (struct.pack("<Q", len(key)) + key + struct.pack("<Q", 8 + len(about)) + about
+                + struct.pack("<Q", len(data)) + data + bytes(8))
+        entries += struct.pack("<Q", 8 + len(body)) + body
+    return b"\x01" + struct.pack("<Qq", 16 + len(entries), len(images) - 1) + entries
+
+
 def write_document(shapes, page_mm=None, mat="12x12", styles=None, marks=None) -> bytes:
-    """Return the bytes of a .studio3 document holding these shapes.
+    """Return the bytes of a .studio3 document holding these shapes, in stacking order. A shape may be a
+    studio3_paths.PlacedImage with PNG bytes; its Style is ignored, and it is never cut.
 
     page_mm: (width, height) in millimeters, at most the mat; None makes the page the mat's size.
     mat: "12x12" or "12x24" (CAMEO cutting mats).
@@ -486,46 +355,42 @@ def write_document(shapes, page_mm=None, mat="12x12", styles=None, marks=None) -
     shapes = list(shapes)
     if not shapes:
         raise Studio3Error("at least one shape is required")
-    flats = [_flatten_shape(s) if s and all(len(sp.vertices) >= 2 for sp in s) else None for s in shapes]
-    boxes = None
-    if all(f is not None for f in flats):
-        # Valid shapes: one pass gives every shape's box, which the checks and the records reuse.
-        boxes = []
-        for f in flats:
-            ok, box = _native_bounds(f)
-            if not ok or box is None:
-                boxes = None
-                break
-            boxes.append(box)
-    if boxes is not None:
-        for s, box in zip(shapes, boxes):
-            _check_shape(s, box)
-    else:
-        boxes = [None] * len(shapes)
-        flats = [None] * len(shapes)
-        for s in shapes:
-            _check_shape(s)
+    sizes = [_png_size(s) if isinstance(s, PlacedImage) else None for s in shapes]
+    # (flat, box) of each shape; an image has none, as Studio leaves it out of everything it derives for cutting
+    flats = [(derived.Flat(), None) if size else _flat(s) for s, size in zip(shapes, sizes)]
     styles = [Style()] * len(shapes) if styles is None else list(styles)
     if len(styles) != len(shapes):
         raise Studio3Error(f"styles must have one Style per shape ({len(shapes)}), got {len(styles)}")
     for st in styles:
         _style_bytes(st)
     cut_by_color = {}
-    for st in styles:
+    for st, size in zip(styles, sizes):
+        if size:
+            continue
         key = _line_key(st.line_rgba)
         if cut_by_color.setdefault(key, st.cut) != st.cut:
             raise Studio3Error(f"shapes with line color {key} disagree on cut: Studio keeps one setting per line color")
     by_line = not all(cut_by_color.values())
-    cut = [s for s, st in zip(shapes, styles) if st.cut]   # Studio derives cut data from these alone
-    cut_boxes = [b for b, st in zip(boxes, styles) if st.cut] if boxes[0] is not None else None
+    every, cut = derived.Flat(), derived.Flat()     # Studio derives cut data from the shapes it cuts alone
+    for (flat, _), st in zip(flats, styles):
+        every.extend(flat)
+        if st.cut:
+            cut.extend(flat)
     t = _Template()
     out = bytearray(t.d)
     _fresh_ids(out)
-    _root_bbox(out, cut, cut_boxes)                # template coordinates: before any splice
+    _root_bbox(out, cut)                    # template coordinates: before any splice
     if by_line:
         _cut_by_line_color(out, cut_by_color)   # after the records' place, so RECORD still holds
-    records = b"".join(t.record(s, t.next_serial + i, st, by_line, box, flat)
-                       for i, (s, st, box, flat) in enumerate(zip(shapes, styles, boxes, flats)))
+    table = {}      # PNG bytes -> (key, size): objects that share an image share its entry
+    records = []
+    for i, (s, (flat, box), st, size) in enumerate(zip(shapes, flats, styles, sizes)):
+        if size:
+            key, _ = table.setdefault(s.data, (secrets.token_hex(16).encode(), size))
+            records.append(t.image_record(s, size, key, t.next_serial + i, by_line))
+        else:
+            records.append(t.record(s, flat, box, t.next_serial + i, st, by_line))
+    records = b"".join(records)
     out = out[:RECORD] + records + out[t.rec_end:]
     grow = len(records) - (t.rec_end - RECORD)
     struct.pack_into("<i", out, LAYERS + 5, 2 + len(shapes) - 1)
@@ -535,7 +400,10 @@ def write_document(shapes, page_mm=None, mat="12x12", styles=None, marks=None) -
     out = _set_page(out, page_mm, mat)
     if marks is not None:
         _set_marks(out, page_mm, mat, marks)
-    out = _replace_sections(out, _derived_sections(shapes, cut, page_mm, mat))
+    sections = _derived_sections(every, cut, page_mm, mat)
+    if table:
+        sections[0x18] = _image_table([(key, size, data) for data, (key, size) in table.items()])
+    out = _replace_sections(out, sections)
     return bytes(out)
 
 
@@ -614,24 +482,10 @@ def _fresh_ids(out: bytearray) -> None:
         out[:] = out.replace(a.rstrip(), b.rstrip())
 
 
-def _root_bbox(out: bytearray, shapes, boxes=None) -> None:
+def _root_bbox(out: bytearray, cut) -> None:
     """Root object's cached content box, exactly as Studio writes it."""
-    if boxes is None:
-        boxes = [_bounds(s) for s in shapes]
-    valid = [b for b in boxes if b is not None]
-    lib = _native_doc_lib()
-    buf = ctypes.create_string_buffer(60)
-    if valid:
-        x0 = min(b[0] for b in valid)
-        y0 = min(b[1] for b in valid)
-        x1 = max(b[2] for b in valid)
-        y1 = max(b[3] for b in valid)
-        status = lib.cutline_core_studio3_doc_pack_root_bbox(1, x0, y0, x1, y1, buf, 60)
-    else:
-        status = lib.cutline_core_studio3_doc_pack_root_bbox(0, 0.0, 0.0, 0.0, 0.0, buf, 60)
-    if status != 0:
-        _native.raise_status("Studio3 root bbox", status, _DOC_STATUS)
-    out[ROOT_OBJ + derived.ROOT_BBOX_OFFSET:ROOT_OBJ + derived.ROOT_BBOX_OFFSET + 60] = buf.raw
+    at = ROOT_OBJ + derived.ROOT_BBOX_OFFSET
+    out[at:at + 60] = derived.root_bbox(cut)
 
 
 def _sections(out):
@@ -660,11 +514,8 @@ def _derived_sections(shapes, cut, page_mm, mat) -> dict:
     """Sections Studio computes from the geometry (derived.py): cut-command streams and their
     box exactly as Studio writes them, from the shapes it cuts; preview raster and PNG thumbnail
     approximately, from every shape."""
-    plain = derived.Quantized(derived._q(_plain(shapes)))
-    cut = derived.Quantized(derived._q(_plain(cut)))
     s38, s40 = derived.cut_streams(cut, page_mm, mat)
-    lines = derived._polylines(plain)
-    return {0x20: derived.thumbnail_png(plain, polylines=lines), 0x28: derived.preview_rgb565(plain, page_mm, lines),
+    return {0x20: derived.thumbnail_png(shapes), 0x28: derived.preview_rgb565(shapes, page_mm),
             0x30: derived.bbox_array(cut, page_mm, mat, len(s38)), 0x38: s38, 0x40: s40}
 
 

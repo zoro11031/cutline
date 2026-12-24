@@ -147,7 +147,7 @@ class LibraryDialog(QDialog):
         actions = QHBoxLayout()
         self.insert_button = self.button(actions, "Insert", self.insert, "Add design to page")
         self.insert_button.setProperty("role", "primary")
-        self.open_button = self.button(actions, "Open", self.open, "Replace open design")
+        self.open_button = self.button(actions, "Open", self.open, "Open design in a tab")
         actions.addStretch(1)
         self.delete_button = self.button(actions, "Delete", self.delete, "Move to Recycle Bin")
         self.restore_button = self.button(actions, "Restore", self.restore, "Move back to library")
@@ -256,8 +256,8 @@ class LibraryDialog(QDialog):
 
     def open(self):
         project = self.load()
-        if project is not None and self.design.may_replace():
-            self.design.replace_document(project, None, self.selected().name)
+        if project is not None:
+            self.design.open_document(project, None, self.selected().name)
             self.accept()
 
     def delete(self):

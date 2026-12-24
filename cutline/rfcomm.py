@@ -66,7 +66,7 @@ def available():
 def _run(args):
     try:
         options = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if sys.platform == "win32" else {}
-        return _ANSI.sub("", subprocess.run(args, capture_output=True, text=True, timeout=5, **options).stdout)
+        return _ANSI.sub("", subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=5, **options).stdout)
     except (OSError, subprocess.TimeoutExpired):
         return ""
 
@@ -74,7 +74,7 @@ def _run(args):
 def _call(args, timeout):
     """Run a slow BlueZ command (an inquiry, a pairing): (status, stdout, stderr)."""
     try:
-        done = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        done = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=timeout)
         return done.returncode, _ANSI.sub("", done.stdout), _ANSI.sub("", done.stderr)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return None, "", str(exc)

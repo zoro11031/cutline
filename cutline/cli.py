@@ -24,6 +24,7 @@ import sys
 
 from . import _native
 from . import (actions, bluetooth, config, debug_log, geometry, graphtec, job as job_mod, layout_presets,
+               matrix_copy,
                presets, regmarks, template, testcut, tooling, toolpath, transport, verify)
 
 # rich is optional and is imported on first use, so `cutline --help` does not pay for it.
@@ -145,6 +146,35 @@ CLI_INSET = regmarks.Limit(regmarks.INSET.name, regmarks.INSET.low, regmarks.MAX
 DOCUMENT_KERF = object()
 
 
+def _copies(text):
+    """'3x4' as (columns, rows), or 'fill'."""
+    if text.lower() == "fill":
+        return "fill"
+    columns, x, rows = text.lower().replace("×", "x").partition("x")
+    if not (x and columns.isdecimal() and rows.isdecimal()):
+        raise argparse.ArgumentTypeError("use COLUMNSxROWS, as in 3x4, or fill")
+    return int(columns), int(rows)
+
+
+def copy_options(args):
+    """--copies, --copy-gap and --copy-margin as matrix_copy.Options, or None."""
+    copies, gap, margin = (getattr(args, name, None) for name in ("copies", "copy_gap", "copy_margin"))
+    if copies is None:
+        if gap is not None or margin is not None:
+            fail("--copy-gap and --copy-margin need --copies.")
+        return None
+    if gap is not None and len(gap) > 2:
+        fail("--copy-gap takes one distance, or one for columns and one for rows.")
+    if margin is not None and copies != "fill":
+        fail("--copy-margin needs --copies fill.")
+    chosen = dict(fill=True) if copies == "fill" else dict(columns=copies[0], rows=copies[1])
+    if gap is not None:
+        chosen.update(gap_x=gap[0], gap_y=gap[-1])
+    if margin is not None:
+        chosen["margin"] = margin
+    return matrix_copy.Options(**chosen)
+
+
 def common_layout_args(p, bundles=False):
     p.add_argument('--layout-preset', choices=tuple(layout_presets.available()),
                    help='apply a complete printed-sheet layout; overrides layout '
@@ -185,8 +215,8 @@ def common_layout_args(p, bundles=False):
     p.add_argument("--bleed", type=float, default=0.0, metavar="MM",
                    help="bleed around each card, for the collision check")
     p.add_argument("--from", dest="source", metavar="FILE",
-                   help="use paths from " + ("an SVG, DXF, Studio3, StencilCraft or matched print bundle ZIP"
-                                             if bundles else "an SVG, DXF, Studio3 or StencilCraft file"))
+                   help="use paths from " + ("an SVG, DXF, GSD, Studio3, StencilCraft, embroidery or matched print bundle ZIP"
+                                             if bundles else "an SVG, DXF, GSD, Studio3, StencilCraft or embroidery file"))
     p.add_argument("--svg-page", type=int, metavar="N",
                    help="select a page in an Inkscape SVG (starting at 1)")
     p.add_argument("--kerf", action="append", default=[], metavar="[HOLDER:]MM",
@@ -209,6 +239,15 @@ def common_layout_args(p, bundles=False):
     p.add_argument("--skip", type=int, action="append", default=[],
                    metavar="N",
                    help="leave card slot N uncut (0-based); repeat to skip multiple slots")
+    p.add_argument("--copies", type=_copies, metavar="COLUMNSxROWS",
+                   help="cut the --from file in a grid, as in 3x4, or 'fill' for as many copies as fit "
+                        "the sheet; needs --no-registration")
+    p.add_argument("--copy-gap", type=float, nargs="+", default=None, metavar="MM",
+                   help="space between the copies, or between columns and then rows "
+                        f"(default {matrix_copy.Options.gap_x:g})")
+    p.add_argument("--copy-margin", type=float, default=None, metavar="MM",
+                   help="space from the edge of the sheet to the copies with --copies fill "
+                        f"(default {matrix_copy.Options.margin:g})")
 
 
 def _pass_stage(value):
@@ -505,6 +544,7 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
         start_offset_mm=tuple(args.start_offset) if getattr(args, "start_offset", None) else None,
         min_start_y_mm=getattr(args, "min_start_y", None),
         skip=tuple(getattr(args, "skip", []) or ()),
+        copies=copy_options(args),
     )
     if project is not None:
         if options["mat"] == "auto":
@@ -546,6 +586,13 @@ def build_from_args(args, matched=None, bundle_row=None) -> job_mod.Job:
                        engine='scm', mode=template.ROUNDED, bleed_mm=0)
     options["holder_kerf"], kerf_notes = holder_kerf(args, source, options.get("imported"))
     built = job_mod.build(**options)
+    if missing := sorted(set(options["skip"]) - set(built.skip)):
+        # The job leaves out only slots it has, so a mistyped number would cut the card meant to be skipped.
+        slots = len(options["imported"].paths) if options.get("imported") else built.grid.count
+        if built.copies:
+            slots *= built.copies.count
+        if any(not 0 <= slot < slots for slot in missing):
+            raise ValueError(f"--skip {missing[0]}: slots are numbered 0 to {slots - 1}.")
     built.warnings.extend(kerf_notes)
     if overridden:
         built.warnings.append(f"--layout-preset {selected} uses its own printed marks; "
@@ -657,9 +704,15 @@ def cmd_layouts(args):
 # presets
 # --------------------------------------------------------------------------
 
+def _material_cutter(name):
+    """The cutter whose material list was asked for, including models Cutline has materials for but does not drive."""
+    from . import cutters
+    return name if name in cutters.LEGACY else graphtec.device_by_name(name or presets.DEFAULT_CUTTER).name
+
+
 def cmd_presets(args):
     from . import preset_files
-    cutter = args.cutter or presets.DEFAULT_CUTTER
+    cutter = _material_cutter(args.cutter)
     if args.import_file:
         try:
             result = preset_files.import_file(args.import_file, cutter)
@@ -920,6 +973,16 @@ def cut_connection(args):
         yield link, options
 
 
+def _number_list(text):
+    """A comma-separated axis as typed. testcut.combinations drops an entry that is not a number."""
+    try:
+        for item in filter(None, map(str.strip, text.replace(";", ",").split(","))):
+            int(float(item))
+    except (ValueError, OverflowError):
+        raise argparse.ArgumentTypeError(f"not a number: {item!r}") from None
+    return text
+
+
 def cmd_testcut(args):
     with cut_connection(args) as (link, options):
         return _testcut(args, link, options)
@@ -1051,7 +1114,10 @@ Offsets do not fix print scaling errors. Verify 100% print scale first.""", styl
     if max(abs(nx), abs(ny)) > 5.0:
         warn(f"{nx:+g}, {ny:+g} mm is large for a machine offset. "
              f"Check print scale and mark settings first.")
-    path = config.save_cut_offset(nx, ny)
+    try:
+        path = config.save_cut_offset(nx, ny)
+    except ValueError as exc:
+        fail(str(exc))
     say(f"Calibration set to {nx:+g}, {ny:+g} mm and saved to {path}",
         style="bold green")
     return 0
@@ -1078,12 +1144,11 @@ def _calibrate_show(args):
     with _machine_link(args) as cutter:
         try:
             current = calibration.read(cutter)
+            across, along = (calibration.measured_distance(v) for v in (current.stretch_x, current.stretch_y))
         except (transport.TransportError, ValueError) as exc:
             fail(str(exc))
     say(f"\n{cutter.device.name}: {current.describe()}", style="bold")
-    sx, sy = current.stretch_x, current.stretch_y
-    say(f"  Studio's rulers would read A-B {calibration.measured_distance(sx):.1f} mm, "
-        f"1-2 {calibration.measured_distance(sy):.1f} mm.", style="dim")
+    say(f"  Studio's rulers would read A-B {across:.1f} mm, 1-2 {along:.1f} mm.", style="dim")
     dx, dy = config.cut_offset()
     if dx or dy:
         warn(f"Cutline also adds its own offset of {dx:+g}, {dy:+g} mm to every job. "
@@ -1503,7 +1568,7 @@ def cmd_pack(args):
     from . import twomf
     if not args.output.lower().endswith(".2mf"):
         fail("Name the output file .2mf.")
-    cutter = args.cutter or presets.DEFAULT_CUTTER
+    cutter = _material_cutter(args.cutter)
     try:
         if args.design.lower().endswith(".studio3"):
             studio3, project = pathlib.Path(args.design).read_bytes(), None
@@ -1613,6 +1678,13 @@ def cmd_tile(args):
 
 
 def cmd_library(args):
+    try:
+        return _library(args)
+    except ValueError as exc:   # an unusable name, design or archive
+        fail(str(exc))
+
+
+def _library(args):
     from . import library, editor_model
     action = getattr(args, "lib_action", None) or "list"
     if action == "list":
@@ -1762,7 +1834,7 @@ def main(argv=None):
     pps.set_defaults(func=cmd_print_settings)
 
     im = sub.add_parser("import",
-                        help="read an SVG, DXF, Studio3 or StencilCraft file and report what is in it")
+                        help="read an SVG, DXF, GSD, Studio3, StencilCraft or embroidery file and report what is in it")
     im.add_argument("file")
     im.add_argument("--svg-page", type=int, metavar="N",
                     help="select a page in an Inkscape SVG (starting at 1)")
@@ -1794,12 +1866,12 @@ def main(argv=None):
     tc.add_argument("--preset", default=config.DEFAULT_PRESET,
                     help="the baseline; any axis you do not vary keeps its "
                          "value from here")
-    tc.add_argument("--force", help="comma-separated, e.g. 25,29,33")
-    tc.add_argument("--speed", help="comma-separated")
-    tc.add_argument("--passes", help="comma-separated")
+    tc.add_argument("--force", type=_number_list, help="comma-separated, e.g. 25,29,33")
+    tc.add_argument("--speed", type=_number_list, help="comma-separated")
+    tc.add_argument("--passes", type=_number_list, help="comma-separated")
     advanced_cut_args(tc)
     media_handling_args(tc)
-    tc.add_argument("--depth", help="comma-separated, AutoBlade only")
+    tc.add_argument("--depth", type=_number_list, help="comma-separated, AutoBlade only")
     tc.add_argument("--shape", choices=testcut.TEST_SHAPES, default="square",
                     help="a plain square or Studio's square-and-triangle cut")
     tc.add_argument("--size", type=float, metavar="MM",
@@ -1829,7 +1901,7 @@ def main(argv=None):
 
     def sheet_args(mp, separation=False):
         mp.add_argument("--sheet", default=config.DEFAULT_SHEET, choices=sorted(geometry.SHEETS))
-        # Not given, calibration.py chooses: Return to Origin, or Feed when --feed-mm asks for a distance.
+        # When not given, calibration.py chooses: Return to Origin, or Feed with --feed-mm.
         common_cut_args(mp, end_position=None, end_help=(
             "return to origin (start, the default for calibration) or feed past the cut (below); "
             "--feed-mm alone feeds"))
@@ -1914,7 +1986,8 @@ def main(argv=None):
     tl.add_argument("--overlap", type=float, default=0.0, metavar="MM",
                     help="overlap between adjacent tiles in millimeters (default: 0)")
     tl.add_argument("--mark-arm", type=float, default=5.0, metavar="MM",
-                    help="registration corner-bracket arm length in millimeters (default: 5)")
+                    help="arm length in millimeters of the corner brackets, a guide for the eye that "
+                         "the cutter cannot register on (default: 5)")
     tl.set_defaults(func=cmd_tile)
 
     ma = sub.add_parser("materials",
@@ -2019,7 +2092,13 @@ def main(argv=None):
             p.print_help()
             return 0
         return launch_gui()
-    return args.func(args)
+    try:
+        return args.func(args)
+    except (OSError, transport.TransportError, geometry.UnknownName) as exc:
+        fail(str(exc))
+    except KeyboardInterrupt:
+        say("Interrupted.", style="bold yellow")
+        return 130
 
 
 if __name__ == "__main__":

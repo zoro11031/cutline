@@ -247,6 +247,21 @@ leaf,c,g,,portrait,12,2,off,1,,
                     materials.select_condition_csv(root)
                 self.assertEqual(materials.load(), rows)
 
+    def test_damaged_tables_are_refused_and_infinite_values_are_not_read(self):
+        header = ("category,uuid,parent_uuid,name_id,name_resolved,(force.pressure),(speed),(blade_depth),(tool.offset)\n"
+                  * 2 + "group,g,,,Sample,,,,\n")
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(config, "CONFIG_DIR", pathlib.Path(folder)):
+            path = pathlib.Path(folder) / "condition.csv"
+            for depth, expected in (("0.4", 4), ("1e308", 10), ("1e999", None), ("nan", None)):
+                with self.subTest(depth=depth):
+                    path.write_text(header + f"leaf,a,g,,,20,3,{depth},18\n")
+                    material, = materials.select_condition_csv(path)
+                    self.assertEqual(material.cut_settings().depth, expected)
+                    self.assertTrue(presets.factory_presets("Silhouette Cameo 4"))
+            path.write_text(header + "leaf,a,g,," + "x" * 200_000 + ",20,3,0.4,18\n")
+            with self.assertRaisesRegex(ValueError, "not a readable CSV"):
+                materials.select_condition_csv(path)
+
 
 class TestRefreshReads(unittest.TestCase):
     def test_a_verified_cutter_is_read_again_only_on_a_held_link(self):

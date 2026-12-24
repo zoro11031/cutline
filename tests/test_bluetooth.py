@@ -1,4 +1,5 @@
 import errno
+import sys
 import unittest
 from unittest import mock
 
@@ -37,6 +38,13 @@ class TestIdentity(unittest.TestCase):
             with self.subTest(model=model, allowed=allowed):
                 with self.assertRaisesRegex(transport.TransportError, "Unrecognized"):
                     bluetooth.confirm_firmware("Development V0.01", model, allow_unknown=allowed)
+
+
+class TestCommandOutput(unittest.TestCase):
+    def test_a_device_name_that_is_not_utf8_does_not_stop_a_scan(self):
+        command = [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'Device AA CAMEO\\xff')"]
+        self.assertTrue(rfcomm._run(command).startswith("Device AA CAMEO"))
+        self.assertTrue(rfcomm._call(command, 10)[1].startswith("Device AA CAMEO"))
 
 
 class TestClassic(unittest.TestCase):

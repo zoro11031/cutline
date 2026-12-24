@@ -15,21 +15,7 @@ env:
 
 jobs:
   tests:
-    runs-on: ubuntu-24.04
-    container: archlinux:latest
-    steps:
-      - name: Install test dependencies
-        run: |
-          pacman -Syu --noconfirm --needed git python pyside6 python-gobject python-cairo \
-            python-pillow python-pyusb gtk4 libadwaita geos poppler librsvg ttf-dejavu \
-            xorg-server-xvfb rust
-      - uses: actions/checkout@v7
-      - name: Test the Rust native core
-        run: cargo test --manifest-path rust/cutline_core/Cargo.toml
-      - name: Run the offline tests
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: xvfb-run -a tools/run-tests.sh
+    uses: ./.github/workflows/tests.yml
 
   linux-debug:
     needs: tests

@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
                                QVBoxLayout, QWidget)
 
 from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, editor_model, geometry, graphtec, importer, job,
-               layout_presets, linux_usb, materials, preset_files, presets, regmarks, sheet, sources, starting_guide, template, testcut, toolpath,
+               layout_presets, linux_usb, materials, matrix_copy, preset_files, presets, regmarks, sheet, sources, starting_guide, template, testcut, toolpath,
                transport, twomf)
 from . import calibration as machine_calibration
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION, QUIT_BUSY,
@@ -39,8 +39,10 @@ from .qt_controls import (AdaptiveActions, Form, Page, add_hint, SectionColumn, 
 APP_ID = "io.github.zoro11031.Cutline"
 # Design's display units, by the labels its View › Units menu uses.
 UNIT_CHOICES = (("mm", "Millimeters (mm)"), ("in", "Inches (in)"))
-ARTWORK_FILTER = "Cut templates (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.2mf *.2MF *.stencilcraft *.STENCILCRAFT)"
+ARTWORK_FILTER = ("Cut templates (*.svg *.SVG *.dxf *.DXF *.gsd *.GSD *.studio3 *.STUDIO3 *.2mf *.2MF *.stencilcraft *.STENCILCRAFT "
+                  f"{' '.join(sources.EMBROIDERY_PATTERNS)})")
 from . import cutters
+from . import open_designs
 from . import send_sections
 
 # Send's sections by window name, and the key their collapsed state is saved under.
@@ -148,8 +150,12 @@ class Window(QMainWindow):
         self.settings = config.load_settings()
         self.job = self.artwork = self.project_shapes = self.design = self.reviewed_design = self.design_origin = None
         self.exported_design = None  # (bundle path, design project) from Design's last Print & Cut export
+        # The Design tabs that Send's job, Send's own artwork, and that export were taken from or seen with.
+        self.reviewed_document = self.origin_document = self.exported_document = None
         self.pdf = self.bundle = self.sheet_token = self.report = None
         self.bundle_row_error = None
+        self.matrix_copy = self.last_matrix_copy = None   # copies in this job, and the last ones applied
+        self.copies_hid_marks = False   # applying them turned the mark scan off
         self.bundle_checked = self.loading = False
         self.sending = self.checking_status = False
         self.pdf_check_state = sheet.RegistrationDecision.NONE
@@ -178,6 +184,7 @@ class Window(QMainWindow):
         self.pages = {}
         self.controls = {}
         self.blade = {}
+        self.restyling = False
         self.last_message = ""
         self._switching = 0          # above zero while this window is choosing the dock's tab itself
         self._adopting = False       # true while Design is being given Send's job as its document
@@ -412,6 +419,7 @@ class Window(QMainWindow):
         self.package_action = command("Save Design and Material as .2mf…", self.save_package)
         # The same two choices as Send's "What to cut", by the same names.
         self.edit_in_design_action = command("Edit in Design", self.edit_in_design)
+        self.matrix_copy_action = command("Matrix Copy…", self.open_matrix_copy)
         self.reset_layout_action = command("Use Card Layout", self.reset_artwork)
         self.export_templates_action = command("Export Cut Templates…", self.export_job)
         # The material library's commands: Delete Preset is beside the material's other actions.
@@ -455,6 +463,8 @@ class Window(QMainWindow):
         self.preview.lie_over(design.canvas, backdrop=design.canvas.draw_sheet, rulers=self.paint_preview_rulers)
         design.dock.send_toggled.connect(self.choose_workspace)
         design.on_changed = self.design_edited
+        design.on_tab_chosen = self.design_tab_chosen
+        design.document.placeholder = self.own_layout()
         self.shell_layout.addWidget(design)
         self.forget_sent_design()
         self._followed = self.follow_key(plan)
@@ -477,7 +487,7 @@ class Window(QMainWindow):
         files.addSeparator()
         files.addActions((self.close_print_action, self.paired_cut_action, self.package_action))
         files.addSeparator()
-        files.addActions((self.edit_in_design_action, self.reset_layout_action))
+        files.addActions((self.edit_in_design_action, self.matrix_copy_action, self.reset_layout_action))
         files.addSeparator()
         files.addAction(self.export_templates_action)
         files.addSeparator()
@@ -528,7 +538,8 @@ class Window(QMainWindow):
             PaletteCommand("Open Cut Job", "Send", lambda: self.open_send_section("Send"), "Ctrl+3", "material force speed"),
             PaletteCommand("Open File…", "File", self.open_any, "Ctrl+O", "svg dxf pdf zip 2mf"),
             PaletteCommand("Open Print File…", "File", self.open_sheet, "", "pdf sheet"),
-            PaletteCommand("Check PDF Marks", "Printed Sheet", self.measure_button.click, "", "registration align"),
+            PaletteCommand("Check PDF Marks", "Printed Sheet", self.measure_sheet, "", "registration align"),
+            PaletteCommand("Matrix Copy…", "Send", self.open_matrix_copy, "", "repeat grid rows columns fill page"),
             PaletteCommand("Toggle Tool Path", "View", self.toolpath_toggle.click, "", "preview animation"),
             PaletteCommand("Dial In a Material…", "Cutter", self.open_material_guide, "", "test pass stock"),
             PaletteCommand("Calibrate Cutter…", "Cutter", self.open_machine_calibration, "", "offset distance"),
@@ -555,9 +566,11 @@ class Window(QMainWindow):
         return cmds
 
     def choose_palette_material(self, name):
-        if not self.settings_locked():
-            self.open_send_section("Send")
-            self.select("preset", name)
+        if self.settings_locked():
+            self.message("The cutter is running this job. Wait for it to finish before changing settings.")
+            return
+        self.open_send_section("Send")
+        self.select("preset", name)
 
     def open_command_palette(self):
         if self.design is not None and not self.send_open:
@@ -632,7 +645,7 @@ class Window(QMainWindow):
         self.machine_y.setToolTip("+ moves cuts down, − moves up.")
         form.note(MACHINE_CALIBRATION["squares_hint"])
         self.machine_absolute = form.check("Replace stored total", False, self.on_machine_mode_changed)
-        self.machine_absolute.setToolTip("Adds to stored values when off, or replaces them when on.")
+        self.machine_absolute.setToolTip("Adds to the stored offset when off, or replaces it when on.")
         self.machine_offset = button("Save Hardware Offset",
                                      lambda *_: self.store_machine_calibration("offset"), primary=True)
         offset_row = QHBoxLayout()
@@ -802,6 +815,9 @@ class Window(QMainWindow):
         self.draw_in_design_btn = button("Edit in Design", self.edit_in_design)
         self.draw_in_design_btn.setToolTip("Open active cut paths in Design")
         source.actions(self.open_artwork_button, self.draw_in_design_btn)
+        self.matrix_copy_button = source.push(matrix_copy.button_label(None), self.open_matrix_copy)
+        self.matrix_copy_button.setToolTip("Cut the whole job several times on one sheet, in rows and columns")
+        self.matrix_copy_button.hide()
         # Shown only when there is something else to go back from.
         self.use_generated = source.push("Use Card Layout", self.reset_artwork)
         self.use_generated.setToolTip("Use generated card layout")
@@ -851,7 +867,8 @@ class Window(QMainWindow):
         self.sheet_form = form
         result = page.group("PDF registration check")
         self.sheet_result_box = result.parentWidget()
-        self.sheet_result = result.note("Not checked")
+        self.sheet_result = result.check_result("Not checked")
+        self.sheet_result.set_colorblind(self.preview.colorblind)
         self.sheet_marks_toggle = QToolButton(
             text="Mark coordinates", checkable=True, arrowType=Qt.ArrowType.RightArrow,
             toolButtonStyle=Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -1032,7 +1049,7 @@ class Window(QMainWindow):
         self.range_warning.hide()
         settings.addRow(self.range_warning)
         self.pass_stages = ()
-        self._stage_rows_key = None
+        self._stage_rows_key = self._stage_rows_layout = None
         self._stages_expanded = False
         self.stage_toggle_btn = None
         self.staged_passes_btn = button("Staged Passes…", self.edit_staged_passes, role="secondary")
@@ -1570,29 +1587,26 @@ class Window(QMainWindow):
     def design_unit(self):
         return self.design.unit if self.design is not None else config.load_design_ui()["units"]
 
+    def save_preference(self, save, value):
+        try:
+            save(value)
+        except OSError as error:
+            self.message(f"Could not save preference. {error}")
+
     def set_design_unit(self, unit):
         """The units Design shows: its View › Units menu and Preferences both land here."""
         if self.design is not None:
             self.design.set_unit(unit)
         elif unit != config.load_design_ui()["units"]:
-            try:
-                config.save_design_ui({"units": unit})
-            except OSError as error:
-                self.message(f"Could not save preference. {error}")
+            self.save_preference(config.save_design_ui, {"units": unit})
 
     def set_theme(self, name):
         self.apply_appearance(name, config.text_size())
-        try:
-            config.save_theme(name)
-        except OSError as error:
-            self.message(f"Could not save preference. {error}")
+        self.save_preference(config.save_theme, name)
 
     def set_text_size(self, name):
         self.apply_appearance(config.theme(), name)
-        try:
-            config.save_text_size(name)
-        except OSError as error:
-            self.message(f"Could not save preference. {error}")
+        self.save_preference(config.save_text_size, name)
 
     def apply_appearance(self, theme, text_size):
         apply_theme(QApplication.instance(), theme, text_size)
@@ -1646,6 +1660,7 @@ class Window(QMainWindow):
     def change_palette(self, enabled):
         self.preview.colorblind = enabled
         self.preview.render_sheet()
+        self.sheet_result.set_colorblind(enabled)
         self.save_settings("colorblind_mode", enabled)
 
     def update_weed_preference(self):
@@ -1751,8 +1766,8 @@ class Window(QMainWindow):
         self.kerf_state.join, self.kerf_state.limit = self.kerf_join.currentData(), float(self.kerf_limit.value())
         try:
             config.save_kerf_corners(self.kerf_state.join, self.kerf_state.limit)
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as error:
+            self.message(f"Kerf corner settings were not saved: {error}")
         self.sync_kerf()
         self.rebuild()
 
@@ -1833,7 +1848,8 @@ class Window(QMainWindow):
         preset = getattr(self, "materials", {}).get(self.choice("preset"))
         if preset is None or preset.origin == "measured":
             return
-        config.set_preset_tested(preset.name, self.tested_preset_check.isChecked())
+        self.save_preference(lambda tested: config.set_preset_tested(preset.name, tested),
+                             self.tested_preset_check.isChecked())
         self.update_material_details()
 
     def toggle_preset_favorite(self):
@@ -1842,7 +1858,8 @@ class Window(QMainWindow):
         name = self.choice("preset")
         if not name:
             return
-        config.set_preset_favorite(name, self.favorite_preset_btn.isChecked())
+        self.save_preference(lambda favorite: config.set_preset_favorite(name, favorite),
+                             self.favorite_preset_btn.isChecked())
         self.refresh_preset_choices(name)
         self.update_material_details()
 
@@ -1877,8 +1894,8 @@ class Window(QMainWindow):
             self.message(f"Could not remove '{name}'.")
             return
         if not restore:
-            config.set_preset_tested(name, False)
-            config.set_preset_favorite(name, False)
+            self.save_preference(lambda tested: config.set_preset_tested(name, tested), False)
+            self.save_preference(lambda favorite: config.set_preset_favorite(name, favorite), False)
         self.holder_state.forget(name)
         self.refresh_preset_choices()
         self.load_materials()
@@ -2324,14 +2341,15 @@ class Window(QMainWindow):
         elif target == "cut":
             self.load_artwork(path)
         else:
-            self.message(f"Cannot open {path.name}. Supported formats: design, SVG, DXF, Studio3, Ai, EPS, "
-                         "PDF, or Print & Cut ZIP.")
+            self.message(f"Cannot open {path.name}. Supported formats: design, SVG, DXF, GSD, Studio3, Ai, EPS, "
+                         "embroidery, PDF, or Print & Cut ZIP.")
 
     def edit_in_design(self):
         """Open what Send will cut in Design: the design itself, or Send's
         cut paths as a new design."""
         if self.source_kind == sources.DESIGN and self.design is not None:
             self.open_design()
+            self.show_open_design(self.reviewed_document)
         else:
             self.open_design(replace_design=True)
 
@@ -2438,6 +2456,7 @@ class Window(QMainWindow):
     def use_artwork(self, drawing, label, send_mode="simple", group_defaults=None, *, kind=None,
                     group_overrides=None):
         self.artwork = drawing
+        self.set_matrix_copy(None, restore_marks=kind != sources.DESIGN)   # a design brings its own setting
         self.group_overrides = group_overrides or {}
         self.source_kind = kind or (sources.CARD if drawing is None else sources.CUT_FILE)
         self.source_name = label
@@ -2466,6 +2485,49 @@ class Window(QMainWindow):
                 {name: name for name in drawing.colors()} if drawing else {})}, "")
             self.select("send_mode", send_mode)
         self.change_group_mode(keep=False)
+
+    def can_matrix_copy(self):
+        return self.artwork is not None and self.bundle is None and not self.tuning and not self.settings_locked()
+
+    def set_matrix_copy(self, copies, *, restore_marks=True):
+        """Copies are cut without the mark scan. Taking them away turns it back on if they turned it off."""
+        copies = matrix_copy.in_force(copies)
+        marks = self.controls["registration"]
+        with self.editing():
+            if copies and marks.isChecked():
+                self.copies_hid_marks = True
+                marks.setChecked(False)
+            elif not copies:
+                if self.copies_hid_marks and restore_marks:
+                    marks.setChecked(True)
+                self.copies_hid_marks = False
+        self.matrix_copy = copies
+        self.last_matrix_copy = copies or self.last_matrix_copy
+
+    def open_matrix_copy(self):
+        """Repeat the whole job in rows and columns on the sheet."""
+        from .qt_matrix_copy import MatrixCopyDialog
+
+        if not self.can_matrix_copy():
+            self.message("Open a cut file or send a design first. Printed sheets cannot be copied.")
+            return None
+        options = self.job_options()
+
+        def chosen(copies):
+            if not self.can_matrix_copy():
+                return
+            self.set_matrix_copy(copies)
+            with self.editing():
+                self.skip.clear()   # the numbers belonged to the paths as they were
+            self.rebuild()
+
+        dialog = self.matrix_copy_dialog = MatrixCopyDialog(
+            options["imported"], job.sheet_size_mm(**options), self, active=self.matrix_copy is not None,
+            options=matrix_copy.starting_options(self.last_matrix_copy, self.matrix_copy),
+            registration=options["registration"])
+        dialog.chosen.connect(chosen)
+        dialog.open()
+        return dialog
 
     def change_group_mode(self, keep=True):
         if keep and self.loading:
@@ -2563,11 +2625,12 @@ class Window(QMainWindow):
         options["blade_options"] = values
         portrait = self.choice("portrait")
         source_sheet = self.choice("sheet")
-        skip = tuple(int(s.strip()) for s in self.skip.text().replace(";", ",").split(",") if s.strip().isdigit())
+        skip = tuple(int(s.strip()) for s in self.skip.text().replace(";", ",").split(",") if s.strip().isdecimal())
         options.update(imported=artwork, sheet=config.DEFAULT_SHEET if source_sheet == "Document Size" else source_sheet,
                        portrait=portrait if type(portrait) is bool else None, skip=skip,
                        use_document_page=source_sheet == "Document Size", offset_mm=(self.cal_x.value(), self.cal_y.value()),
-                       send_mode=mode, assignments=self.group_assignments() if mode != "simple" else ())
+                       send_mode=mode, assignments=self.group_assignments() if mode != "simple" else (),
+                       copies=self.matrix_copy)
         if holder_profiles and mode != "simple":
             options["holder_profiles"] = self.holder_state.profiles(*self.current_holder_profile())
         self.kerf_built = options["holder_kerf"] = self.kerf_state.settings(
@@ -2824,33 +2887,39 @@ class Window(QMainWindow):
         self.update_staged_passes()
 
     def _make_stage_row(self, index: int, stage, *, show_depth: bool, divider: bool, locked: bool):
-        number, summary, passes_text = actions.format_stage_row(index + 1, stage, show_depth=show_depth)
         row = StageRow()
         row.setProperty("role", "stageRow")
         row.setProperty("divider", divider)
         row.setCursor(Qt.CursorShape.PointingHandCursor)
         row.setEnabled(not locked)
-        row.setAccessibleName(actions.format_stage_accessible_label(index + 1, stage, show_depth=show_depth))
         row.setToolTip(f"Edit Stage {index + 1}")
         row.clicked.connect(lambda _checked=False, i=index: self.edit_staged_passes(focus=i))
         layout = QHBoxLayout(row)
         layout.setContentsMargins(8, 5, 8, 5)
         layout.setSpacing(8)
-        index_label = styled_label(number, "stageIndex")
+        index_label = styled_label("", "stageIndex")
         index_label.setMinimumWidth(18)
         index_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        summary_label = QLabel(summary)
+        summary_label = QLabel()
         summary_label.setTextFormat(Qt.TextFormat.PlainText)
         summary_label.setWordWrap(True)
         summary_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        passes_label = styled_label(passes_text, "stagePasses")
+        passes_label = styled_label("", "stagePasses")
         passes_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         passes_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         passes_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         layout.addWidget(index_label)
         layout.addWidget(summary_label, 1)
         layout.addWidget(passes_label)
+        row.labels = (index_label, summary_label, passes_label)
+        self._show_stage(row, index, stage, show_depth=show_depth)
         return row
+
+    @staticmethod
+    def _show_stage(row, index, stage, *, show_depth):
+        for label, text in zip(row.labels, actions.format_stage_row(index + 1, stage, show_depth=show_depth)):
+            label.setText(text)
+        row.setAccessibleName(actions.format_stage_accessible_label(index + 1, stage, show_depth=show_depth))
 
     def _populate_stage_rows(self, stages, *, show_depth: bool):
         if len(stages) <= actions.EXCESS_STAGE_THRESHOLD:
@@ -2860,6 +2929,15 @@ class Window(QMainWindow):
         if key == self._stage_rows_key:
             return
         self._stage_rows_key = key
+        visible, hidden_count = actions.visible_stage_entries(stages, expanded=self._stages_expanded)
+        rows = (tuple(index for index, _stage in visible), hidden_count, self._stages_expanded)
+        if rows == self._stage_rows_layout:
+            # The same rows with new values. A click on a row can be what sets a typed number, and
+            # the click is lost if its row is replaced.
+            for row, (index, stage) in zip(self.stage_row_buttons, visible):
+                self._show_stage(row, index, stage, show_depth=show_depth)
+            return
+        self._stage_rows_layout = rows
         while self.stage_list_layout.count():
             item = self.stage_list_layout.takeAt(0)
             widget = item.widget()
@@ -2870,7 +2948,6 @@ class Window(QMainWindow):
         self.stage_row_buttons = []
         self.stage_toggle_btn = None
         locked = self.settings_locked()
-        visible, hidden_count = actions.visible_stage_entries(stages, expanded=self._stages_expanded)
 
         def make_toggle():
             toggle = QPushButton(actions.staged_passes_toggle_label(hidden_count))
@@ -2994,7 +3071,7 @@ class Window(QMainWindow):
         if (self.pdf and not self.bundle and self.checked_marks is not None
                 and (self.checked_marks != marks or orientation_changed)):
             self.invalidate_measurement(clear_image=orientation_changed)
-            self.sheet_result.setText("Registration settings changed. Check PDF Marks again.")
+            self.sheet_result.show_result(None, "Registration settings changed", "Check PDF Marks again.")
         self.set_summary_title(title)
         self.summary.setText(summary)
         diagnostics = ([f"{key}: {value}" for key, value in self.job.summary()] +
@@ -3007,7 +3084,8 @@ class Window(QMainWindow):
         self.refresh_send()
 
     def pending_design(self):
-        return self.reviewed_design is not None and self.design is not None and self.design.project != self.reviewed_design
+        """Why Design must be reviewed before Send's job is cut, or "": it has unsent edits, or shows another design."""
+        return open_designs.pending_reason(self.design, self.reviewed_design, self.reviewed_document)
 
     def review_tab(self):
         if self.pending_design():
@@ -3042,8 +3120,8 @@ class Window(QMainWindow):
             return send_sections.SENDING
         if self.checking_status:
             return send_sections.CHECKING_STATUS
-        if self.pending_design():
-            return send_sections.DESIGN_PENDING
+        if reason := self.pending_design():
+            return reason
         if self.bundle and (self.artwork is None or not self.bundle_checked):
             return send_sections.bundle_refusal(row_error=self.bundle_row_error, has_artwork=self.artwork is not None,
                                                 check_state=self.pdf_check_state)
@@ -3127,6 +3205,10 @@ class Window(QMainWindow):
         self.reset_layout_action.setEnabled(can_reset)
         self.use_generated.setEnabled(can_reset)
         self.use_generated.setVisible(self.artwork is not None or self.bundle is not None)
+        self.matrix_copy_action.setEnabled(self.can_matrix_copy())
+        self.matrix_copy_button.setEnabled(self.can_matrix_copy())
+        self.matrix_copy_button.setVisible(self.artwork is not None and self.bundle is None)
+        self.matrix_copy_button.setText(matrix_copy.button_label(self.matrix_copy))
         self.back_to_send.setText("Exit Material Test")
         self.back_to_send.setVisible(self.tuning)
         self.guide_send.setVisible(self.tuning)
@@ -3342,7 +3424,7 @@ class Window(QMainWindow):
         self.pdf = self.bundle_row_error = None
         self.invalidate_measurement(clear_image=True)
         self.sheet_file.setText("No print file open.")
-        self.sheet_result.setText("Not checked")
+        self.sheet_result.show_result(None, "Not checked")
         with self.editing():
             self.sheet_page_number.setRange(1, 999)
             self.sheet_page_number.setValue(1)
@@ -3411,7 +3493,8 @@ class Window(QMainWindow):
 
     def load_bundle(self, path):
         matched = bundle.load(path)
-        row = matched.rows[0]
+        first = matched.first_cut
+        row = matched.rows[first]
         drawing = matched.artwork(row) if "svg" in row else None
         self.clear_bundle()
         self.bundle, self.pdf = matched, path
@@ -3424,20 +3507,20 @@ class Window(QMainWindow):
         with self.editing():
             self.select("layout_preset", "")
             self.sheet_page_number.setRange(1, len(matched.rows))
-            self.sheet_page_number.setValue(1)
+            self.sheet_page_number.setValue(first + 1)
         self.use_bundle_row(row, drawing)
 
     def use_bundle_row(self, row, drawing, error=None):
         self.invalidate_measurement(clear_image=True)
         self.bundle_row_error = error
         self.sheet_file.setText(
-            f"{self.pdf.name} · Sheet {row['sheet']} · PDF front page {row['frontPage']}\n"
+            f"{self.pdf.name} · {self.bundle.describe(row)}\n"
             + self.bundle.mat_placement())
         self.use_artwork(drawing, self.pdf.name if self.pdf else (row.get("svg") or row["cutFile"]),
                          kind=sources.PRINT_AND_CUT)
         self.update_sheet_controls()
         if error:
-            self.sheet_result.setText(error)
+            self.sheet_result.show_result(False, "Could not open cut paths", error)
         else:
             self.measure_sheet()
 
@@ -3460,7 +3543,14 @@ class Window(QMainWindow):
 
     def measure_sheet(self):
         path, matched, current = self.pdf, self.bundle, self.job
-        if self.loading or self.settings_locked() or path is None or self.bundle_row_error:
+        if self.loading:
+            return
+        # The command palette reaches here with nothing to check; the button is disabled then.
+        if self.settings_locked():
+            self.message("Wait for the cutter to finish before checking PDF marks.")
+            return
+        if path is None or self.bundle_row_error:
+            self.message(self.bundle_row_error or "Open a PDF first.")
             return
         if not matched and not current:
             self.message("Check the layout before measuring the sheet.")
@@ -3470,7 +3560,7 @@ class Window(QMainWindow):
         self.invalidate_measurement(clear_image=True)
         self.pdf_check_state = sheet.RegistrationDecision.CHECKING
         token = self.sheet_token = object()
-        self.sheet_result.setText("Checking PDF marks…")
+        self.sheet_result.show_result(None, "Checking PDF marks…")
         self.refresh_send()
         row = self.current_bundle_row()
         marks = matched.marks() if matched else current.marks
@@ -3493,7 +3583,7 @@ class Window(QMainWindow):
                 return
             if error:
                 self.pdf_check_state = sheet.RegistrationDecision.ERROR
-                self.sheet_result.setText(f"Could not check PDF marks. {error}")
+                self.sheet_result.show_result(False, "Could not check PDF marks", str(error))
                 self.sheet_marks_details.clear()
                 self.sheet_marks_details.hide()
                 self.sheet_marks_toggle.hide()
@@ -3503,11 +3593,7 @@ class Window(QMainWindow):
                 self.bundle_checked = bool(matched) and not issues
                 self.pdf_check_state = (sheet.RegistrationDecision.FAILED if issues
                                         else sheet.RegistrationDecision.PASSED)
-                details = (["PDF marks need attention", report.diagnosis()] if issues
-                           else ["PDF marks match the template."])
-                if report.preview_rotation in (90, 270):
-                    details.append("Load the printed sheet face-up in the orientation shown in the preview.")
-                self.sheet_result.setText("\n".join([*details, *issues]))
+                self.sheet_result.show_result(not issues, *report.result(issues))
                 mark_lines = "\n".join(mark.describe() for mark in report.marks)
                 self.sheet_marks_details.setText(mark_lines)
                 self.sheet_marks_toggle.setChecked(False)
@@ -3919,7 +4005,7 @@ class Window(QMainWindow):
         )
         if conf.untested_presets:
             def mark_tested():
-                config.set_presets_tested(conf.untested_presets, True)
+                self.save_preference(lambda tested: config.set_presets_tested(conf.untested_presets, tested), True)
                 self.update_material_details()
 
             confirm_kwargs["checkbox_label"] = "Mark these settings as tested on this stock"
@@ -4483,6 +4569,8 @@ class Window(QMainWindow):
         if self.bundle and exported is not None and self.pdf == exported[0] and not replacing:
             # The bundle is this design's own export: go back to the design.
             # Send says to export again if it changes.
+            if not quiet:
+                self.show_open_design(self.exported_document)
             return True
         if self.bundle:
             if quiet:
@@ -4511,17 +4599,25 @@ class Window(QMainWindow):
         registration = editor_model.Registration.from_marks(plan.marks) if plan.registration else None
         return editor_model.Project(plan.grid.sheet_w_mm, plan.grid.sheet_h_mm, shapes, registration, plan.mat)
 
-    def give_design(self, project, plan, *, follows=True, keep_view=False):
-        """Make a project drawn from Send's job the design's document. The
-        design then counts as seen: only later edits replace Send's artwork.
+    def own_layout(self):
+        """Whether Send's job is its own card layout, which any design may take the place of."""
+        return self.artwork is None and not self.project_shapes
+
+    def give_design(self, project, plan, *, follows=True, keep_view=False, new_tab=False):
+        """Make a project drawn from Send's job a design, in the open tab or one of its own.
+        The design then counts as seen: only later edits replace Send's artwork.
         `follows`: Send's job may draw it again while nobody works on it (a
         blank page started from Send does not). `keep_view`: leave the zoom
         and position as they are."""
         self._adopting = True
         try:
-            self.design.replace_document(project, keep_view=keep_view)
+            if new_tab:
+                self.design.open_document(project)
+            else:
+                self.design.replace_document(project, keep_view=keep_view)
         finally:
             self._adopting = False
+        self.design.document.placeholder = follows and self.own_layout()
         self.design.device = plan.device
         self.design.second_holder_action.setEnabled(plan.device.two_tools)
         self.forget_sent_design()
@@ -4542,6 +4638,7 @@ class Window(QMainWindow):
         edited, opened from a file, started as a new document or saved."""
         design = self.design
         return (design is not None and self.design_follows and self.reviewed_design is None and design.path is None
+                and design.document is self.origin_document
                 and design.source is None and design.project == self.design_origin
                 and design.project == design.saved)
 
@@ -4585,9 +4682,9 @@ class Window(QMainWindow):
             except ValueError as error:
                 self.message(str(error))
                 return
-            if not self.design.may_replace():
-                return
-            self.give_design(project, plan, follows=not blank)
+            self.give_design(project, plan, follows=not blank, new_tab=not self.design_untouched())
+            if problem := editor_model.unsaveable(project):   # a cut file's page may be longer than a design's
+                self.design.message(f"This design cannot be saved. {problem}", level="warning")
         self.show_workspace(False)
         if blank:
             # A blank start: New Document chooses the page, as in the Craft apps.
@@ -4597,7 +4694,16 @@ class Window(QMainWindow):
         """Hand off the current design or explain why it cannot be sent.
         Returns whether Send is on view."""
         self.design.finish_text()
-        verdict, detail = editor_model.send_handoff(self.design.project, self.design_origin, self.reviewed_design)
+        verdict, detail = open_designs.handoff(
+            self.design, origin=self.design_origin, origin_document=self.origin_document,
+            sent=self.reviewed_design, sent_document=self.reviewed_document,
+            exported=self.held_export(), exported_document=self.exported_document)
+        if self.settings_locked():
+            # A running job keeps its artwork, and its Pause and Cancel buttons are in Send.
+            self.show_send()
+            if verdict != "keep":
+                self.message("Wait for the cutter to finish, then send the design again.")
+            return True
         if verdict == "invalid":
             self.design.message(detail, level="warning")
             return False
@@ -4618,25 +4724,51 @@ class Window(QMainWindow):
         self.show_send()
         return True
 
-    def open_exported_bundle(self, path, project):
+    def held_export(self):
+        """The project of Design's last Print & Cut export while Send holds it, or None."""
+        path, project = self.exported_design or (None, None)
+        return project if self.bundle is not None and self.pdf == path else None
+
+    def open_exported_bundle(self, path, project, document=None):
         """Export Print & Cut from Design: open it in Printed Sheet straight
         away instead of a trip through the file manager. Returns whether it opened."""
         if self.settings_locked():
             return False
+        follows, self.design_follows = self.design_follows, False   # the export's sheet is not drawn over its design
         try:
             self.load_bundle(path)
         except (OSError, ValueError) as error:
+            self.design_follows = follows
             self.message(str(error))
             return False
         self.exported_design = (path, project)
+        # The design it was exported from, which may no longer be the one in the open tab.
+        self.exported_document = document or (self.design.document if self.design is not None else None)
         self.refresh_send()
         return True
 
     def forget_sent_design(self):
         """Send has artwork of its own now: the design as it stands counts as
         seen, so only later edits replace that artwork."""
-        self.reviewed_design = None
+        self.reviewed_design = self.reviewed_document = None
         self.design_origin = self.design.project if self.design is not None else None
+        self.origin_document = self.design.document if self.design is not None else None
+
+    def design_tab_chosen(self):
+        """The person went to another open design. It is shown, if Send covers it and may be left,
+        and going to Send from it sends it, edited or not."""
+        self.design_origin = self.origin_document = None
+        if self.send_open and not self._adopting:
+            if self.may_open_design(quiet=True):
+                self.show_workspace(False)
+            else:
+                self.may_open_design()   # says why Send stays on view
+        self.refresh_send()
+
+    def show_open_design(self, document):
+        """Go to a design's tab, if it is still open."""
+        if document is not None and document in self.design.designs:
+            self.design.show_design(document)
 
     def show_send(self):
         """Put Send on view as it stands, at the section it was left on. The
@@ -4651,6 +4783,7 @@ class Window(QMainWindow):
     def apply_project_page(self, project):
         self.select("mat", project.mat)
         self.controls["registration"].setChecked(project.registration is not None)
+        self.copies_hid_marks = False   # the project says whether to scan, not the job before it
         self.controls["separate_insets"].setChecked(False)
         self.design_mark_shape = None
         if project.registration:
@@ -4669,9 +4802,10 @@ class Window(QMainWindow):
         if not artwork.paths or any(path.length_mm() <= 0 for path in artwork.paths):
             self.design.message("Draw or resize the paths before reviewing.", level="warning")
             return False
+        self.clear_bundle()   # a Print & Cut file's marks and layout are not this design's
         self.tuning = False
         self.project_shapes = project.shapes
-        self.reviewed_design = project
+        self.reviewed_design, self.reviewed_document = project, self.design.document
         with self.editing():
             self.select("layout_preset", "")
             self.select("mode", template.ROUNDED)
@@ -4679,9 +4813,7 @@ class Window(QMainWindow):
             self.apply_project_page(project)
         groups = editor_model.send_defaults(project, artwork)
         grouped = groups or action == editor_model.ALL_ACTIONS
-        name = (self.design.path.name if self.design is not None and self.design.path
-                else (getattr(self.design, "source", None) or "Untitled"))
-        self.use_artwork(artwork, name, "layer" if grouped else "simple", groups, kind=sources.DESIGN,
+        self.use_artwork(artwork, self.design.document.name, "layer" if grouped else "simple", groups, kind=sources.DESIGN,
                          group_overrides=editor_model.send_overrides(project, artwork))
         self.show_send()
         self.tabs.setCurrentIndex(self.tab("Send"))
@@ -4694,9 +4826,17 @@ class Window(QMainWindow):
 
     def restyle(self):
         """Redraw the window in the current palette: after a theme or font change."""
-        self.shell.setStyleSheet("")
-        self.shell.setPalette(self.palette())
-        self.shell.setStyleSheet(workspace_style(self.palette()))
+        # Setting a style sheet can send a palette change, which comes back here. A second
+        # setStyleSheet inside the first deletes the style Qt is still using, and Cutline crashes.
+        if self.restyling:
+            return
+        self.restyling = True
+        try:
+            self.shell.setStyleSheet("")
+            self.shell.setPalette(self.palette())
+            self.shell.setStyleSheet(workspace_style(self.palette()))
+        finally:
+            self.restyling = False
         align_form_labels(self.tabs)
         self.preview.render_sheet()
         if self.design is not None:
@@ -4708,6 +4848,9 @@ class Window(QMainWindow):
             if not self.confirm(title, prompt, confirm_label=label, destructive=True):
                 event.ignore()
                 return
+            if self.design and not self.design.may_close():
+                event.ignore()
+                return
             if self.cut_control is not None:
                 try:
                     self.cut_control.cancel()
@@ -4715,7 +4858,7 @@ class Window(QMainWindow):
                     pass
             event.accept()
             return
-        if self.design and not self.design.may_replace():
+        if self.design and not self.design.may_close():
             event.ignore()
         else:
             if self.update_setup is not None:

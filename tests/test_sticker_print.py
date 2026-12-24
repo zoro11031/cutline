@@ -273,12 +273,13 @@ class TestFilledShapesPrint(unittest.TestCase):
         project = editor_model.Project(215.9, 279.4, shapes)
         written = []
 
-        def capture(path, marks, images):
-            written.extend(images)
+        def capture(path, pages):
+            for _marks, images in pages:
+                written.extend(images)
             Path(path).write_bytes(b"%PDF-1.4 stub")
 
         with tempfile.TemporaryDirectory() as folder, \
-                mock.patch.object(sticker_print.sticker_pdf, "write", side_effect=capture), \
+                mock.patch.object(sticker_print.sticker_pdf, "write_pages", side_effect=capture), \
                 mock.patch.object(sticker_print.bundle, "load"):
             sticker_print.export(Path(folder, "fills.zip"), project, cutter="Silhouette Cameo 4")
         self.assertEqual(len(written), 2, "both fills print, in stacking order")
@@ -310,12 +311,13 @@ class TestShadow(unittest.TestCase):
         shape = editor_model.Shape("Rectangle", 50, 60, 40, 30, fill="#22aa66", shadow=(2.0, 3.0, "#000000", 50))
         written = []
 
-        def capture(path, marks, images):
-            written.extend(images)
+        def capture(path, pages):
+            for _marks, images in pages:
+                written.extend(images)
             Path(path).write_bytes(b"%PDF-1.4 stub")
 
         with tempfile.TemporaryDirectory() as folder, \
-                mock.patch.object(sticker_print.sticker_pdf, "write", side_effect=capture), \
+                mock.patch.object(sticker_print.sticker_pdf, "write_pages", side_effect=capture), \
                 mock.patch.object(sticker_print.bundle, "load"):
             sticker_print.export(Path(folder, "s.zip"), editor_model.Project(215.9, 279.4, (shape,)),
                                  cutter="Silhouette Cameo 4")

@@ -8,7 +8,7 @@ carries the licences.
 from dataclasses import dataclass
 import xml.etree.ElementTree as ET
 
-from .importer import _shape_subpaths, apply, parse_transform
+from .importer import _shape_subpaths, parse_transform
 
 # Chord tolerance in grid units: 0.02 of 24 keeps curves smooth even drawn at 48 px.
 TOLERANCE = 0.02
@@ -191,9 +191,9 @@ def _load(width, viewbox, defaults, markup):
         filled = _paint(element.get("fill", fill_default))
         stroked = _paint(element.get("stroke", stroke_default))
         pen = float(element.get("stroke-width", width)) * scale
-        for points, closed in _shape_subpaths(element, TOLERANCE):
+        for points, closed, _finite in _shape_subpaths(element, TOLERANCE, matrix):
             grid = tuple((round((px - vx) * scale, 3), round((py - vy) * scale, 3))
-                         for px, py in (apply(matrix, x, y) for x, y in points))
+                         for px, py in points)
             if filled and len(grid) > 2:
                 fills.append((grid, alpha))
             if stroked:

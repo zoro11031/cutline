@@ -7,7 +7,7 @@ import types
 import unittest
 from unittest import mock
 
-from cutline import calibration, cli, config, corner_test, graphtec, job, presets, testcut, verify
+from cutline import calibration, cli, config, corner_test, graphtec, importer, job, presets, testcut, verify
 
 try:
     from cutline import gui
@@ -391,6 +391,16 @@ class TestStudioMediaControls(unittest.TestCase):
             job.build(end_feed_mm=50, offset_mm=(0, 0))
         with self.assertRaisesRegex(ValueError, "Select Feed"):
             job.build(end_position="start", end_feed_mm=4)
+
+    def test_a_shape_whose_lowest_point_starts_the_cut_is_not_refused(self):
+        # Software Overcut leads in below the start corner, past the lowest point of the path.
+        with tempfile.TemporaryDirectory() as folder:
+            svg = Path(folder) / "triangle.svg"
+            svg.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="279.4mm" height="215.9mm" '
+                           'viewBox="0 0 279.4 215.9"><path d="M60,100 L80,60 L40,60 Z"/></svg>')
+            drawing = importer.load(svg)
+        self.assertEqual(job.build(imported=drawing).blocked, [])
+        self.assertEqual(job.build(imported=drawing, end_feed_mm=4).blocked, [])
 
     def test_portrait_staged_passes_without_tracking_verify_each_group(self):
         checked = job.build(

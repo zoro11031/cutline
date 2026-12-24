@@ -35,6 +35,13 @@ def _cairo():
 
 
 def write(path, marks, images):
+    write_pages(path, [(marks, images)])
+
+
+def write_pages(path, pages):
+    """One PDF page for each (marks, images). Every page has the first one's sheet size."""
+    pages = iter(pages)
+    marks, images = next(pages)
     lib = _cairo()
     points_per_mm = 72 / MM_PER_INCH
     with ExitStack() as stack, TemporaryDirectory() as folder:
@@ -51,32 +58,34 @@ def write(path, marks, images):
         check(lib.cairo_status(cr))
         lib.cairo_scale(cr, points_per_mm, points_per_mm)
         png = os.fsencode(Path(folder) / "sticker.png")
-        for image, x, y, pixels_per_mm in images:
-            image.save(png, "PNG")
-            source = lib.cairo_image_surface_create_from_png(png)
-            try:
-                check(lib.cairo_surface_status(source))
-                lib.cairo_save(cr)
-                lib.cairo_translate(cr, x, y)
-                lib.cairo_scale(cr, 1 / pixels_per_mm, 1 / pixels_per_mm)
-                lib.cairo_set_source_surface(cr, source, 0, 0)
-                lib.cairo_paint(cr)
-                lib.cairo_restore(cr)
-            finally:
-                lib.cairo_surface_destroy(source)
+        while marks is not None:
+            for image, x, y, pixels_per_mm in images:
+                image.save(png, "PNG")
+                source = lib.cairo_image_surface_create_from_png(png)
+                try:
+                    check(lib.cairo_surface_status(source))
+                    lib.cairo_save(cr)
+                    lib.cairo_translate(cr, x, y)
+                    lib.cairo_scale(cr, 1 / pixels_per_mm, 1 / pixels_per_mm)
+                    lib.cairo_set_source_surface(cr, source, 0, 0)
+                    lib.cairo_paint(cr)
+                    lib.cairo_restore(cr)
+                finally:
+                    lib.cairo_surface_destroy(source)
 
-        lib.cairo_set_source_rgb(cr, 0, 0, 0)
-        if marks.square:
-            box = marks.square
-            lib.cairo_rectangle(cr, box.x, box.y, box.w, box.h)
-            lib.cairo_fill(cr)
-        lib.cairo_set_line_width(cr, marks.thickness_mm)
-        for ell in marks.ells:
-            for x1, y1, x2, y2 in ell.arms():
-                lib.cairo_move_to(cr, x1, y1)
-                lib.cairo_line_to(cr, x2, y2)
-        lib.cairo_stroke(cr)
-        lib.cairo_show_page(cr)
-        check(lib.cairo_status(cr))
+            lib.cairo_set_source_rgb(cr, 0, 0, 0)
+            if marks.square:
+                box = marks.square
+                lib.cairo_rectangle(cr, box.x, box.y, box.w, box.h)
+                lib.cairo_fill(cr)
+            lib.cairo_set_line_width(cr, marks.thickness_mm)
+            for ell in marks.ells:
+                for x1, y1, x2, y2 in ell.arms():
+                    lib.cairo_move_to(cr, x1, y1)
+                    lib.cairo_line_to(cr, x2, y2)
+            lib.cairo_stroke(cr)
+            lib.cairo_show_page(cr)
+            check(lib.cairo_status(cr))
+            marks, images = next(pages, (None, ()))
         lib.cairo_surface_finish(page)
         check(lib.cairo_surface_status(page))

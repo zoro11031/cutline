@@ -10,7 +10,7 @@ import cairo
 from gi.repository import Adw, Gdk, Gtk
 
 from . import appearance, canvas_hud, editor_model, path_edit, perforation, sticker_print, sticker_trace
-from .design_tools import (DRAWING_TOOLS, HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, PREVIEW_COLOR, TRANSFORM_MODES, TURN_RIGHT, grid_lines, radius_handle, ruler_scale,
+from .design_tools import (DRAWING_TOOLS, HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, PREVIEW_COLOR, TRANSFORM_MODES, TURN_RIGHT, UNSENT_OUTLINE_COLOR, grid_lines, radius_handle, ruler_scale,
                            rotation_handle, zoom_percent)
 
 
@@ -203,6 +203,7 @@ class DesignCanvas(Gtk.DrawingArea):
         self.add_controller(scroll)
 
     RULER_BAND = 24
+    ZOOM_LIMITS = 0.25, 8.0     # times the zoom that fits the sheet
 
     def queue_draw(self):
         """Redraw, and with the canvas whatever lies over it: every change of zoom, pan, page or
@@ -231,7 +232,7 @@ class DesignCanvas(Gtk.DrawingArea):
         px, py = anchor if anchor is not None else (width / 2, height / 2)
         x, y, scale = self.viewport(width, height)
         paper_x, paper_y = (px - x) / scale, (py - y) / scale
-        self.zoom = max(0.25, min(8.0, self.zoom * factor))
+        self.zoom = max(self.ZOOM_LIMITS[0], min(self.ZOOM_LIMITS[1], self.zoom * factor))
         x, y, scale = self.viewport(width, height)
         self.pan = (self.pan[0] + px - x - paper_x * scale,
                     self.pan[1] + py - y - paper_y * scale)
@@ -253,7 +254,7 @@ class DesignCanvas(Gtk.DrawingArea):
         base_scale /= max(0.01, self.zoom)
         margin = max(4.0, max(bw, bh) * pad_ratio)
         desired = min(avail_w / (bw + 2 * margin), avail_h / (bh + 2 * margin))
-        self.zoom = max(0.25, min(8.0, desired / max(0.01, base_scale)))
+        self.zoom = max(self.ZOOM_LIMITS[0], min(self.ZOOM_LIMITS[1], desired / max(0.01, base_scale)))
         self.pan = (0.0, 0.0)
         left, top, scale = self.viewport(width, height)
         cx = band + (width - band) / 2
@@ -264,12 +265,13 @@ class DesignCanvas(Gtk.DrawingArea):
         self.queue_draw()
 
     def center_page(self):
-        """Keep the zoom; bring the page to the middle of the view."""
+        """Keep the zoom; bring the page to the middle of the area beside the rulers."""
+        width, height = self.get_width(), self.get_height()
+        band = self.RULER_BAND if self.editor.show_rulers.get_active() else 0
+        x, y, scale = self.viewport(width, height)
         project = self.editor.project
-        mat = self.editor.mat_size if self.editor.show_mat.get_active() else None
-        w, h = (max(a, b) for a, b in zip((project.width, project.height), mat or (0, 0)))
-        _x, _y, scale = self.viewport(self.get_width(), self.get_height())
-        self.pan = ((w - project.width) * scale / 2, (h - project.height) * scale / 2)
+        self.pan = (self.pan[0] + (width + band - project.width * scale) / 2 - x,
+                    self.pan[1] + (height + band - project.height * scale) / 2 - y)
         self.queue_draw()
 
     def fit_page(self):
@@ -303,6 +305,8 @@ class DesignCanvas(Gtk.DrawingArea):
         """100% is actual size: the canvas draws in millimeters at 96 px per inch."""
         _, _, scale = self.viewport(max(1, self.get_width()), max(1, self.get_height()))
         self.editor.zoom_readout.set_label(f'{zoom_percent(scale)}%')
+        with self.editor.zoom_slider.handler_block(self.editor.zoom_slid):
+            self.editor.zoom_slider.set_value(math.log10(self.zoom))
 
     def viewport(self, width, height):
         project = self.editor.project
@@ -419,7 +423,7 @@ class DesignCanvas(Gtk.DrawingArea):
             if editor_model.shown(project, shape):
                 if shape.shadow:
                     self.draw_shadow(cr, shape)
-                self.draw_shape(cr, shape, i in indices and colors[i], scale)
+                self.draw_shape(cr, shape, i in indices and colors[i], scale, dragging=editor.drag is not None)
         preview = editor.preview() if hasattr(editor, 'preview') else ()
         if preview:
             cr.save()
@@ -917,7 +921,7 @@ class DesignCanvas(Gtk.DrawingArea):
         cr.restore()
 
     @staticmethod
-    def draw_shape(cr, shape, selected, scale):
+    def draw_shape(cr, shape, selected, scale, dragging=False):
         """`selected` is the color a selected shape is outlined in (its layer's), or falsy."""
         if shape.sticker:
             image = _sticker_surface(shape.sticker.png_bytes())
@@ -943,12 +947,34 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.set_source(fill_source(shape))
             cr.fill_preserve()
             cr.restore()
+        outline = cr.copy_path()
+        cr.new_path()
         color = _rgb(selected or shape.stroke or {1: '#b2323a', 2: '#244b9a'}.get(shape.holder, '#384552'))
         cr.set_source_rgb(*color)
         line_width = shape.line_width_mm or (2 if selected else 1.25) / scale
         cr.set_line_width(line_width)
         dashes = perforation.pattern(shape.line_style)
-        if dashes:
+        if shape.sketch:
+            try:
+                sketched = editor_model.sketch_lines(shape, wait=not dragging) or ()
+            except ValueError:      # too dense: Send says so
+                sketched = ()
+            for path in sketched:
+                cr.move_to(*path.points[0])
+                for point in path.points[1:]:
+                    cr.line_to(*point)
+                if path.closed:
+                    cr.close_path()
+            if shape.action == 'Score':
+                cr.set_dash([3 * line_width, 2 * line_width])
+            cr.stroke()
+            cr.set_dash([])
+        cr.append_path(outline)
+        if not editor_model.outline_cut(shape) and not selected:
+            cr.set_source_rgb(*_rgb(UNSENT_OUTLINE_COLOR))
+            cr.set_line_width(1 / scale)
+            cr.set_dash([4 / scale, 3 / scale])
+        elif dashes:
             cr.set_dash(list(dashes))   # millimeters, as cut
         elif shape.action == 'Score':
             cr.set_dash([3 * line_width, 2 * line_width])

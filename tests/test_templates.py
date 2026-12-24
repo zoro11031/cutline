@@ -5,10 +5,12 @@ disagrees with its viewBox, or a DXF with no units, will import at some
 fraction of the right size and cut a sheet of slightly wrong cards.
 """
 
+import json
 import re
 import tempfile
 import unittest
 import pathlib
+from unittest import mock
 
 from cutline import (geometry, graphtec, importer, job as job_mod, regmarks,
                          template, verify)
@@ -101,6 +103,15 @@ class TestDxf(unittest.TestCase):
     def setUp(self):
         self.grid = geometry.scm_layout("Letter", "standard", False, 10.0)
         self.dxf = template.write_dxf(None, self.grid)
+
+    def test_imported_paths_match_golden_output(self):
+        fixture = pathlib.Path(__file__).parent / "fixtures" / "golden" / "dxf_write" / "paths.json"
+        case = json.loads(fixture.read_text())
+        paths = [template.CutPath(tuple(map(tuple, points)), closed)
+                 for closed, points in case["paths"]]
+        grid = job_mod.build().grid
+        self.assertEqual([grid.sheet_w_mm, grid.sheet_h_mm], case["sheet"])
+        self.assertEqual(template.write_dxf(None, grid, paths=paths), case["dxf"])
 
     def test_units_are_declared_as_millimeters(self):
         self.assertIn("$INSUNITS", self.dxf)
@@ -424,6 +435,24 @@ class TestPresets(unittest.TestCase):
                          (33, 25, 7, 4))
         self.assertEqual(ref.origin, "guide")
         self.assertEqual(presets.get("cardstock + laminate"), ref)
+
+
+class TestFailedExport(unittest.TestCase):
+    def test_a_failed_export_keeps_the_old_file(self):
+        j = job_mod.build(card="standard", sheet="letter")
+        with tempfile.TemporaryDirectory() as folder:
+            for write, name in ((template.write_svg, "old.svg"), (template.write_dxf, "old.dxf")):
+                target = pathlib.Path(folder) / name
+                target.write_text("old")
+                extra = (j.paths,) if write is template.write_svg else ()
+                with self.subTest(name=name):
+                    # The disk fills up as the new file is moved into place.
+                    with mock.patch("cutline.files.os.replace", side_effect=OSError(28, "No space left on device")), \
+                            self.assertRaises(OSError):
+                        write(target, j.grid, *extra)
+                    self.assertEqual(target.read_text(), "old")
+                    write(target, j.grid, *extra)
+                    self.assertGreater(len(importer.load(target).paths), 0)
 
 
 if __name__ == "__main__":

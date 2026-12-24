@@ -23,7 +23,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cutline import (calibration, config, cutters, editor_model, geometry, graphtec, job as job_mod, regmarks,
+from cutline import (calibration, config, cutters, editor_model, geometry, graphtec, job as job_mod, matrix_copy, regmarks,
                          template, transport)
 from cutline import importer
 from cutline.graphtec import CutSettings, Step
@@ -324,6 +324,19 @@ class TestEmptyDesignHandoff(unittest.TestCase):
         blank = editor_model.Project(279.4, 215.9)
         origin = editor_model.Project(279.4, 215.9, (editor_model.Shape("Line", 30, 30, 10, 0),))
         self.assertEqual(editor_model.send_handoff(blank, origin, None), ("empty", None))
+
+    def test_another_tabs_design_in_send_is_refused_even_when_the_two_are_equal(self):
+        from types import SimpleNamespace
+        from cutline import open_designs, send_sections
+
+        project = editor_model.Project(279.4, 215.9, (editor_model.Shape("Line", 30, 30, 10, 0),))
+        shown, other = open_designs.Document(project), open_designs.Document(project)
+        design = SimpleNamespace(document=shown, project=project)
+        for document, reason, verdict in ((other, send_sections.OTHER_DESIGN, "apply"), (shown, "", "keep")):
+            with self.subTest(reason=reason):
+                self.assertEqual(open_designs.pending_reason(design, project, document), reason)
+                self.assertEqual(open_designs.handoff(design, origin=project, origin_document=shown, sent=project,
+                                                      sent_document=document)[0], verdict)
 
 
 class TestWirelessVerification(unittest.TestCase):
@@ -685,6 +698,27 @@ class TestJobRefusalFires(unittest.TestCase):
         self.assertTrue(any("Cross-cut mode" in e for e in j.blocked), j.blocked)
 
 
+class TestMatrixCopyRegistration(unittest.TestCase):
+    """One printed sheet has one printed design: the other copies would cut where nothing is printed."""
+
+    def build(self, copies, registration):
+        path = template.CutPath(((60, 60), (80, 60), (80, 80), (60, 80)), True)
+        return job_mod.build(imported=importer.Imported((path,), 100, 100, "part.svg", "mm"), copies=copies,
+                             registration=registration)
+
+    def test_only_several_copies_with_marks_are_refused(self):
+        two = matrix_copy.Options(2, 1)
+        self.assertIn(matrix_copy.REGISTRATION_ERROR, self.build(two, True).blocked)
+        self.assertEqual(self.build(two, False).blocked, [])
+        self.assertEqual(self.build(matrix_copy.Options(1, 1), True).blocked, [])
+        self.assertEqual(self.build(None, True).blocked, [])
+        moved = matrix_copy.Options(gap_x=200, gap_y=200, fill=True)   # one copy, moved to the margin
+        self.assertIn(matrix_copy.REGISTRATION_ERROR, self.build(moved, True).blocked)
+
+    def test_a_copy_that_runs_off_the_sheet_is_refused(self):
+        self.assertTrue(self.build(matrix_copy.Options(20, 1), False).blocked)
+
+
 class TestMarkZonesNeedRegistration(unittest.TestCase):
     """A shape over a mark's corner zone stops a job that scans the marks, and only that job."""
 
@@ -923,17 +957,80 @@ class TestStencilCraftSaveNotes(unittest.TestCase):
                 (dict(shapes=(editor_model.Shape("Rectangle", 10, 10, 20, 20, line_style="dashed"),)), "line style"),
                 (dict(shapes=(editor_model.Shape("Rectangle", 10, 10, 20, 20, shadow=(1.0, 1.0, "#000000", 50)),)),
                  "shadow"),
+                (dict(shapes=(editor_model.Shape("Rectangle", 10, 10, 20, 20, sketch=(2.0, 45, False, True)),)),
+                 "sketch fill"),
                 (dict(mat=next(iter(graphtec.MATS))), "cutting mat")):
             with self.subTest(phrase):
                 notes = self.notes(dataclasses.replace(plain, **change))
                 self.assertTrue(any(phrase in note and ("not saved" in note or "saved as solid" in note) for note in notes),
                         notes)
 
+    def test_an_outline_a_sketch_fill_leaves_out_is_not_cut_there_either(self):
+        from cutline import editor_model, stencilcraft
+        box = editor_model.Shape("Rectangle", 10, 10, 20, 20, sketch=(2.0, 45, False, True))
+        for outline in (True, False):
+            shape = dataclasses.replace(box, sketch=(2.0, 45, False, outline))
+            document, notes = stencilcraft.document(editor_model.Project(200, 200, (shape,)))
+            self.assertEqual([op["kind"] for op in document["operations"]], ["cut"] if outline else [])
+            self.assertEqual(any("do not cut" in note for note in notes), not outline)
+
     def test_a_design_stencilcraft_holds_whole_saves_without_a_note(self):
         """PASSES ON BASE: the half that must stay quiet; the base says nothing either way. It
         fails when a note is given for a design StencilCraft can hold."""
         box = editor_model.Shape("Rectangle", 10, 10, 20, 20, stroke="#ff0000", line_width_mm=0.5)
         self.assertEqual(self.notes(editor_model.Project(200, 200, (box,), layers=(editor_model.Layer("A"),))), [])
+
+
+class TestSketchFillDensity(unittest.TestCase):
+    """A sketch fill with too many lines is refused before it is worked out (sketch._work)."""
+
+    def setUp(self):
+        from cutline import sketch
+        sketch._cache.clear()   # lines already worked out are not refused
+
+    def shape(self, spacing):
+        return editor_model.Shape("Ellipse", 10, 10, 190, 190, sketch=(spacing, 45, True, True))
+
+    def test_too_many_lines_are_refused(self):
+        from cutline import sketch
+        with mock.patch.object(sketch, "MAX_WORK", 20_000):
+            dense = self.shape(0.2)
+            with self.assertRaisesRegex(ValueError, "Increase its line spacing"):
+                editor_model.set_sketch((dataclasses.replace(dense, sketch=()),), (0,), dense.sketch)
+            project = editor_model.Project(215.9, 279.4, (dense,))
+            verdict, reason = editor_model.send_handoff(project, None, None)
+            self.assertEqual(verdict, "invalid")
+            self.assertIn("Increase its line spacing", reason)
+
+    def test_an_ordinary_sketch_is_not(self):
+        project = editor_model.Project(215.9, 279.4, (self.shape(10.0),))
+        self.assertEqual(editor_model.send_handoff(project, None, None), ("apply", "Cut"))
+        self.assertGreater(len(project.artwork().paths), 20)
+
+
+class TestStippleDensity(unittest.TestCase):
+    """A stipple fill with too many dots, or dots that would overlap, is refused (stipple.dots)."""
+
+    def setUp(self):
+        from cutline import sketch
+        sketch._cache.clear()   # dots already worked out are not refused
+
+    def verdict(self, density, size):
+        shape = editor_model.Shape("Rectangle", 10, 10, 190, 190, sketch=("stipple", density, size, True))
+        return editor_model.send_handoff(editor_model.Project(215.9, 279.4, (shape,)), None, None)
+
+    def test_too_many_dots_are_refused(self):
+        verdict, reason = self.verdict(400, 0.2)
+        self.assertEqual(verdict, "invalid")
+        self.assertIn("Lower its density", reason)
+
+    def test_dots_that_overlap_are_refused(self):
+        verdict, reason = self.verdict(5, 9)
+        self.assertEqual(verdict, "invalid")
+        self.assertIn("too large", reason)
+
+    def test_an_ordinary_stipple_fill_is_not(self):
+        self.assertEqual(self.verdict(5, 0.8), ("apply", "Cut"))
 
 
 class TestUnopenableProjectGuard(unittest.TestCase):
@@ -1315,6 +1412,46 @@ class TestLockedObjectGuard(unittest.TestCase):
         self.assertEqual(out, shapes)
 
 
+class TestWarpImageGuard(unittest.TestCase):
+    def test_a_placed_image_refuses_the_warp_and_its_absence_does_not(self):
+        from cutline import sticker_assets, warp
+        photo = editor_model.Shape("Sticker", 0, 0, 10, 10, sticker=sticker_assets.Sticker("", "photo.png"))
+        shapes = (editor_model.Shape("Rectangle"), photo)
+        with self.assertRaisesRegex(ValueError, "Placed images"):
+            warp.warp_selection(shapes, (0, 1), "arch", 50)
+        out, _made = warp.warp_selection(shapes, (0,), "arch", 50)
+        self.assertNotEqual(out[0], shapes[0])
+        self.assertIs(out[1], photo)
+
+
+class TestRhinestoneGuards(unittest.TestCase):
+    def refuses(self, message, shapes, **settings):
+        from cutline import rhinestone
+        with self.assertRaisesRegex(ValueError, message):
+            rhinestone.add_stones(shapes, range(len(shapes)), rhinestone.Settings(**settings))
+
+    def test_stones_that_cannot_be_placed_are_refused_and_others_are_not(self):
+        from cutline import rhinestone, sticker_assets
+        box = editor_model.Shape("Rectangle", 10, 10, 40, 40)
+        line = editor_model.Shape("Line", 10, 10, 40, 40)
+        photo = editor_model.Shape("Sticker", 0, 0, 10, 10, sticker=sticker_assets.Sticker("", "photo.png"))
+        out, made = rhinestone.add_stones((box, line), (0, 1), rhinestone.Settings())
+        self.assertEqual(len(made), 2)
+        self.refuses("Select a shape", ())
+        self.refuses("Select a shape", (out[made[0]],))
+        self.refuses("placed image", (box, photo))
+        self.refuses("closed shape", (line,), place="linear")
+        self.refuses("No stone fits", (editor_model.Shape("Rectangle", 0, 0, 2, 40),), place="linear")
+        self.refuses("No stone fits", (editor_model.Shape("Rectangle", 0, 0, 2, 40),), place="radial")
+        self.refuses("hole diameter", (box,), hole_mm=0)
+        self.refuses("hole diameter", (box,), hole_mm=float("nan"))
+        self.refuses("spacing", (box,), spacing_mm=0.1)
+        big = editor_model.Shape("Rectangle", 0, 0, 900, 900)
+        rhinestone.add_stones((big,), (0,), rhinestone.Settings(hole_mm=1))
+        for place in ("linear", "radial"):
+            self.refuses("more than", (big,), hole_mm=1, place=place)
+
+
 class TestLayerDropGuard(unittest.TestCase):
     """Objects dragged in the Layers panel never land on a hidden or locked layer."""
 
@@ -1334,6 +1471,61 @@ class TestLayerDropGuard(unittest.TestCase):
         unlocked = replace(project, layers=(editor_model.Layer("Open"), editor_model.Layer("Shut"),
                                             editor_model.Layer("Off", visible=False)))
         self.assertEqual(editor_model.drop_objects(unlocked, (0,), "Shut")[0].shapes[1].layer, "Shut")
+
+
+class TestEmbroideryImportGuards(unittest.TestCase):
+    """Firing cases for the embroidery reader: a damaged file is refused, never cut in part."""
+
+    FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "embroidery"
+
+    def load(self, suffix, data):
+        from cutline import importer
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder, "design" + suffix)
+            path.write_bytes(data)
+            return importer.load(path)
+
+    def refused(self, suffix, data, message):
+        from cutline import importer
+        with self.assertRaisesRegex(importer.ImportError_, message):
+            self.load(suffix, data)
+
+    def test_a_file_cut_short_is_refused_at_every_length(self):
+        from cutline import importer
+        # The bytes after the stitches (PES pictures, XXX colors) are not needed to cut.
+        for suffix, start, end in ((".pes", 532, b"\xff\x00"), (".dst", 512, b"\x00\x00\xf3"),
+                                   (".jef", 116, b"\x80\x10"), (".xxx", 256, b"\x7f\x7f\x02\x14")):
+            data = (self.FIXTURES / f"applique{suffix}").read_bytes()
+            stitches_end = data.index(end, start) + len(end)
+            self.assertEqual(len(self.load(suffix, data[:stitches_end]).paths), 4)
+            for length in range(stitches_end):
+                with self.subTest(suffix=suffix, length=length), self.assertRaises(importer.ImportError_):
+                    self.load(suffix, data[:length])
+
+    def test_damaged_stitches_and_headers_are_refused(self):
+        self.refused(".dst", bytes(512) + b"\x01\x00\x00" + b"\x00\x00\xf3", "damaged stitch at byte 512")
+        self.refused(".exp", b"\x05\x05\x05\x05\x05", "ends before its stitches")
+        for suffix, data in ((".exp", b"\x05\x05\x80\x55\x00\x00"),
+                             (".jef", (116).to_bytes(4, "little") + bytes(112) + b"\x80\x55\x00\x00"),
+                             (".xxx", bytes(256) + b"\x7f\x55\x00\x00")):
+            self.refused(suffix, data, "unknown stitch command")
+        self.refused(".jef", (30).to_bytes(4, "little") + bytes(200), "overlap its header")
+        self.refused(".jef", b"\xff" * 200, "thread changes")
+        self.refused(".pes", b"PK\x03\x04" + bytes(600), "not a PES file")
+        self.refused(".pes", b"#PES0060" + b"\xff" * 600, "outside the file")
+        self.refused(".pes", b"#PES0060" + (100).to_bytes(4, "little") + bytes(900), "not where its header says")
+        for suffix in (".pes", ".dst", ".exp", ".jef", ".xxx"):
+            self.refused(suffix, b"", "PES file|before its stitches|no lines|outside the file")
+
+    def test_oversized_files_are_refused(self):
+        from cutline import embroidery
+        stitches = (self.FIXTURES / "applique.exp").read_bytes()
+        for limit, value, message in (("MAX_BYTES", len(stitches) - 1, "size limit"), ("MAX_PATHS", 3, "separate lines"),
+                                      ("MAX_THREADS", 2, "thread changes")):
+            with self.subTest(limit=limit):
+                self.assertEqual(len(self.load(".exp", stitches).paths), 4)
+                with mock.patch.object(embroidery, limit, value):
+                    self.refused(".exp", stitches, message)
 
 
 class TestStencilCraftImportGuards(unittest.TestCase):
@@ -2077,10 +2269,16 @@ class TestStudio3ExportRefusals(unittest.TestCase):
     def project(self, *shapes, **changes):
         return editor_model.Project(279.4, 215.9, shapes, **changes)
 
-    def test_score_is_refused(self):
-        from cutline import studio3_export
-        with self.assertRaisesRegex(studio3_export.ExportError, "Score"):
-            studio3_export.document(self.project(editor_model.Shape("Rectangle", 20, 20, 30, 30, action="Score")))
+    def test_a_score_line_never_shares_a_color_that_cuts(self):
+        from cutline import studio3_document, studio3_export
+        with mock.patch.object(studio3_document, "write_document", wraps=studio3_document.write_document) as write:
+            _, notes = studio3_export.document(self.project(
+                editor_model.Shape("Rectangle", 20, 20, 30, 30),
+                editor_model.Shape("Rectangle", 80, 20, 30, 30, action="Score")))
+        cut, score = write.call_args.kwargs["styles"]
+        self.assertEqual((cut.cut, score.cut), (True, False))
+        self.assertNotEqual(cut.line_rgba, score.line_rgba)
+        self.assertTrue(any("Score lines are saved with cutting off" in note for note in notes))
 
     def test_a_line_color_both_cut_and_not_cut_is_refused(self):
         from cutline import studio3_export
@@ -2150,7 +2348,7 @@ class TestUnknownNamesInTheCli(unittest.TestCase):
         from cutline import cli
         printed = io.StringIO()
         with tempfile.TemporaryDirectory() as out, contextlib.redirect_stderr(printed), \
-                mock.patch.object(cli, "_console", None):
+                contextlib.redirect_stdout(io.StringIO()), mock.patch.object(cli, "_console", None):
             argv = [a.replace("{out}", out) for a in argv]
             with self.assertRaises(SystemExit) as ctx:
                 cli.main(list(argv))
@@ -2162,12 +2360,63 @@ class TestUnknownNamesInTheCli(unittest.TestCase):
             (("cut", "--dry-run", "--preset", "nosuch"), "unknown preset 'nosuch'"),
             (("testcut", "--dry-run", "--cutter", "nosuch"), "unknown cutter 'nosuch'"),
             (("testcut", "--dry-run", "--preset", "nosuch"), "unknown preset 'nosuch'"),
+            (("layouts", "--card", "foo"), "unknown card size 'foo'"),
+            (("presets", "nosuch"), "unknown preset 'nosuch'"),
+            (("presets", "--cutter", "nosuch"), "unknown cutter 'nosuch'"),
+            (("pack", "design.studio3", "out.2mf", "--cutter", "nosuch"), "unknown cutter 'nosuch'"),
         )
         for argv, message in cases:
             with self.subTest(argv=argv):
                 code, printed = self.run_cli(*argv)
                 self.assertEqual(code, 1)
                 self.assertIn(f"x {message}", printed)
+
+    def test_unusable_files_and_values_end_in_a_message(self):
+        cases = (
+            (("cut", "--dry-run", "--dump", "{out}"), "Is a directory"),
+            (("testcut", "--dry-run", "--dump", "{out}"), "Is a directory"),
+            (("calibrate", "--x", "nan"), "finite"),
+            (("library", "import", "{out}/missing.zip"), "not found"),
+            (("library", "save", "x", __file__), "line 1"),
+        )
+        for argv, message in cases:
+            with self.subTest(argv=argv):
+                code, printed = self.run_cli(*argv)
+                self.assertEqual(code, 1)
+                self.assertIn("x ", printed)
+                self.assertIn(message, printed)
+
+    def test_a_lost_link_at_the_status_read_ends_in_a_message(self):
+        from cutline import transport
+        cutter = mock.MagicMock(can_read=True)
+        cutter.__enter__.return_value = cutter
+        cutter.status.side_effect = transport.TransportError("USB read failed: disconnected")
+        with mock.patch.object(transport, "open_transport", return_value=cutter):
+            code, printed = self.run_cli("testcut", "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("x USB read failed: disconnected", printed)
+        cutter.run.assert_not_called()
+
+    def test_ctrl_c_ends_without_a_traceback(self):
+        from cutline import cli
+        with mock.patch.object(cli, "cmd_layouts", side_effect=KeyboardInterrupt), mock.patch.object(cli, "say"):
+            self.assertEqual(cli.main(["layouts"]), 130)
+
+    def test_a_skipped_slot_the_sheet_does_not_have_is_refused(self):
+        for slot in ("8", "-1"):
+            code, printed = self.run_cli("cut", "--dry-run", "--skip", slot)
+            self.assertEqual(code, 1)
+            self.assertIn(f"--skip {slot}: slots are numbered 0 to 7.", printed)
+        from cutline import cli
+        with mock.patch.object(cli, "say"), mock.patch.object(cli, "show_summary"), \
+                mock.patch.object(cli, "show_checks"):
+            self.assertEqual(cli.main(["cut", "--dry-run", "--skip", "7"]), 0)
+
+    def test_a_test_cut_axis_that_is_not_a_number_is_refused(self):
+        for value in ("25,oops", "inf"):
+            code, printed = self.run_cli("testcut", "--dry-run", "--force", value)
+            self.assertEqual(code, 2)
+            self.assertIn("not a number", printed)
 
     def test_the_lookup_error_reads_without_quotes(self):
         with self.assertRaises(ValueError) as ctx:
@@ -2188,6 +2437,41 @@ class TestSkippedPresetIsLogged(unittest.TestCase):
             with self.assertLogs("cutline.presets", "WARNING") as logged:
                 self.assertEqual(list(presets._read_presets(folder)), [])
         self.assertEqual(len(logged.records), 2)
+
+    def test_a_field_of_the_wrong_type_skips_only_that_file(self):
+        import json
+        import pathlib
+        import tempfile
+        from cutline import presets
+        good = dict(name="Good", settings=dict(force=10, speed=5))
+        damaged = (dict(settings=dict(force="x")), dict(settings=dict(bogus=1)), dict(note=[]), dict(description=3),
+                   dict(settings=dict(blade_diameter_mm=10**400)), dict(factory_holder="1"))
+        with tempfile.TemporaryDirectory() as folder:
+            folder = pathlib.Path(folder)
+            (folder / "good.json").write_text(json.dumps(good))
+            for number, change in enumerate(damaged):
+                (folder / f"bad{number}.json").write_text(json.dumps({**good, "name": f"Bad {number}", **change}))
+            (folder / "nested.json").write_text("[" * 200000)
+            with self.assertLogs("cutline.presets", "WARNING") as logged:
+                found = [preset.name for _, preset in presets._read_presets(folder)]
+        self.assertEqual(found, ["Good"])
+        self.assertEqual(len(logged.records), len(damaged) + 1)
+
+
+class TestBuildRanges(unittest.TestCase):
+    def test_a_negative_bleed_cannot_hide_a_cut_through_a_mark(self):
+        options = dict(sheet="Letter", portrait=False, mark_length_mm=20, mark_inset_mm=10)
+        self.assertTrue(job_mod.build(**options).collisions)
+        for bleed in (-20, float("nan"), float("inf")):
+            with self.subTest(bleed=bleed), self.assertRaisesRegex(ValueError, "Set the bleed"):
+                job_mod.build(**options, bleed_mm=bleed)
+        self.assertEqual(job_mod.build(portrait=False, bleed_mm=0.625).blocked, [])
+
+    def test_unusable_radius_and_inset_are_refused(self):
+        for key in ("radius_mm", "mark_inset_mm"):
+            for value in (-1e9, float("nan"), float("inf")):
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, "0 mm or more"):
+                    job_mod.build(**{key: value})
 
 
 class TestRunWhenReady(unittest.TestCase):

@@ -8,6 +8,7 @@ from pathlib import Path
 from .editor_model import ADD_SHAPE_TIP, ALIGNMENTS, KINDS, bounds, rotate_point
 from .geometry import MM_PER_INCH, Rect
 from .icons import ICONS
+from .sources import EMBROIDERY_SUFFIXES
 
 
 @dataclass(frozen=True)
@@ -190,6 +191,16 @@ PANEL_ICONS = {
     "offset": Tool("Offset", "", "Create an outer or inner offset around selected shapes.",
                    (((7, 7), (17, 7), (17, 17), (7, 17), (7, 7)),
                     ((3.5, 3.5), (20.5, 3.5), (20.5, 20.5), (3.5, 20.5), (3.5, 3.5)))),
+    "warp": Tool("Warp", "", "Bend text and shapes into an arc, arch, bulge, or wave.",
+                 (((3, 9), (7.5, 5.5), (12, 4.5), (16.5, 5.5), (21, 9), (21, 19), (16.5, 15.5), (12, 14.5),
+                   (7.5, 15.5), (3, 19), (3, 9)),
+                  ((12, 4.5), (12, 14.5)))),
+    "rhinestone": Tool("Rhinestones", "", "Place rhinestone holes along an edge or as a fill.",
+                       (((14.5, 5.0), (13.8, 6.8), (12.0, 7.5), (10.2, 6.8), (9.5, 5.0), (10.2, 3.2), (12.0, 2.5), (13.8, 3.2), (14.5, 5.0)),
+                        ((8.0, 10.0), (7.3, 11.8), (5.5, 12.5), (3.7, 11.8), (3.0, 10.0), (3.7, 8.2), (5.5, 7.5), (7.3, 8.2), (8.0, 10.0)),
+                        ((21.0, 10.0), (20.3, 11.8), (18.5, 12.5), (16.7, 11.8), (16.0, 10.0), (16.7, 8.2), (18.5, 7.5), (20.3, 8.2), (21.0, 10.0)),
+                        ((10.5, 18.0), (9.8, 19.8), (8.0, 20.5), (6.2, 19.8), (5.5, 18.0), (6.2, 16.2), (8.0, 15.5), (9.8, 16.2), (10.5, 18.0)),
+                        ((18.5, 18.0), (17.8, 19.8), (16.0, 20.5), (14.2, 19.8), (13.5, 18.0), (14.2, 16.2), (16.0, 15.5), (17.8, 16.2), (18.5, 18.0)))),
     "replicate": Tool("Replicate", "", "Duplicate in rows, columns, presets, or along a path.",
                       (((4, 4), (10, 4), (10, 10), (4, 10), (4, 4)),
                        ((14, 4), (20, 4), (20, 10), (14, 10), (14, 4)),
@@ -208,7 +219,7 @@ PANEL_ICONS = {
     "grid": Tool("Grid and Guides", "", "Grid spacing, style, snapping, rulers, and borders.",
                  COMMAND_ICONS["grid"].strokes),
 }
-PANEL_ORDER = ("properties", "page", "transform", "offset", "replicate", "modify", "trace", "nesting", "grid")
+PANEL_ORDER = ("properties", "page", "transform", "offset", "warp", "rhinestone", "replicate", "modify", "trace", "nesting", "grid")
 
 def _tool(name):
     return TOOLS[TOOL_NAMES.index(name)]
@@ -434,7 +445,7 @@ def status_line(text, *, kind=""):
 
 PROJECT_SUFFIX = ".scc-template"
 PROJECT_SUFFIXES = (PROJECT_SUFFIX, ".2mf")   # opened (replacing the design), never imported
-ARTWORK_SUFFIXES = (".svg", ".dxf", ".studio3", ".pdf", ".ai", ".eps", ".stencilcraft")
+ARTWORK_SUFFIXES = (".svg", ".dxf", ".gsd", ".studio3", ".pdf", ".ai", ".eps", ".stencilcraft", *EMBROIDERY_SUFFIXES)
 from .sticker_assets import SUFFIXES as IMAGE_SUFFIXES  # noqa: E402
 
 
@@ -692,12 +703,12 @@ SHARED_DESIGN_COMMANDS = frozenset((
     'Intersect', 'Left', 'Library', 'Line Color', 'Lock / Unlock', 'Make Compound Path', 'Mat Grid',
     'Millimeters (mm)', 'Nest', 'New', 'Octagon', 'Offset', 'Open', 'Page Focus', 'Page Setup', 'Paper Grid', 'Paste',
     'Paste in Front', 'Pentagon', 'Place Image', 'Print Border', 'Redo',
-    'Release Compound Path', 'Release Path', 'Rename', 'Replicate', 'Right', 'Right Triangle',
+    'Release Compound Path', 'Release Path', 'Rename', 'Replicate', 'Rhinestones', 'Right', 'Right Triangle',
     'Rotate 90° Clockwise', 'Rotate 90° Counterclockwise', 'Rulers', 'Save', 'Save As', 'Save Selection',
     'Select All', 'Send', 'Send Backward', 'Send to Back', 'Show or Hide Panels', 'Simplify', 'Smart Snapping',
     'Snap to Grid', 'Space Horizontally', 'Space Vertically', 'Star', 'Subtract', 'Subtract All',
     'Text to Path', 'Tool Holder 1', 'Tool Holder 2', 'Trace', 'Trace and Bleed', 'Transform', 'Triangle', 'Undo',
-    'Ungroup', 'Use Current Settings', 'Weld', 'Zoom In', 'Zoom Out',
+    'Ungroup', 'Use Current Settings', 'Warp', 'Weld', 'Zoom In', 'Zoom Out',
 ))
 
 
@@ -712,8 +723,10 @@ IMAGE_EFFECTS = (("brightness", "Brightness (%)", -100, 100), ("contrast", "Cont
 
 
 PREVIEW_LABEL = "Show preview"
+WARP_HINT = "Warped text becomes a path and can no longer be retyped."
 # The dashed outline of an operation's result before it is applied: the accent.
 PREVIEW_COLOR = "#4c64ad"
+UNSENT_OUTLINE_COLOR = "#9aa3ab"     # an outline left out of the job: a sketch fill without one
 PATH_OPERATION_HINT = "Select two or more shapes to combine them."
 # The path operations that work on one selected shape; the rest need two.
 SINGLE_SHAPE_OPERATIONS = ("Release Compound Path", "Detach Lines")

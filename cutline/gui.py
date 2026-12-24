@@ -24,7 +24,6 @@ placeholder icon from the compositor.
 from __future__ import annotations
 
 from dataclasses import asdict, replace
-from functools import lru_cache
 import io
 import math
 import pathlib
@@ -40,11 +39,12 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import (actions, appearance, bluetooth, bundle, config, confirmation, corner_test, debug_log, geometry, graphtec, job as job_mod, layout_presets, linux_usb, preset_files, presets, regmarks, sources,
+from . import (actions, appearance, bluetooth, bundle, config, confirmation, corner_test, debug_log, geometry, graphtec, job as job_mod, layout_presets, linux_usb, matrix_copy, preset_files, presets, regmarks, sources,
                sheet as sheet_mod, starting_guide, template, testcut, toolpath, toolpath_preview, tooling, transport, twomf)  # noqa: E402
 
 _log = debug_log.get_logger("gtk")
 from . import calibration as machine_calibration  # noqa: E402
+from . import open_designs  # noqa: E402
 from . import send_sections  # noqa: E402
 from . import ui_tokens  # noqa: E402
 from . import gtk_release  # noqa: E402
@@ -54,8 +54,8 @@ from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLE
                            TOOL_PATH_HELP, WEED_VISIBILITY_HELP, AFTER_CUTTING, GROUP_HELP, CONNECTION_HELP)
 from .desktop_help import COLORBLIND_HELP, TEXT_SIZE_HELP, TEXT_SIZE_NAME  # noqa: E402
 from .editor_canvas import DesignCanvas, draw_feed_arrow, draw_icon, draw_mat_ticks  # noqa: E402
-from .gtk_controls import (choose_inkscape_page, disclosure, menu_item, protect_settings_wheel, save_file,  # noqa: E402
-                           wrapping_row)
+from .gtk_controls import (CheckResultRow, choose_inkscape_page, disclosure, draw_check_badge, menu_item,  # noqa: E402
+                           protect_settings_wheel, save_file, set_hex_source, wrapping_row)
 from .holder_settings import HolderSettings, KerfState, for_holder  # noqa: E402
 from . import kerf as kerf_mod  # noqa: E402
 from .desktop_help import KERF_FROM_BLADE_TEXT, KERF_HELP, KERF_JOIN_LABELS, KERF_NAMES  # noqa: E402
@@ -241,6 +241,14 @@ notebook.scc-dock-tabs > stack { background-color: @cutline_panel; }
 /* The notice's text is three lines high at most: a scroll bar short enough to fit beside them. */
 .scc-notice-text scrollbar slider { min-height: 16px; }
 .scc-notice-text scrollbar.vertical > range > trough { margin-top: 0; margin-bottom: 0; }
+row.scc-check-good { background: alpha(__CHECK_GOOD__, 0.18); }
+row.scc-check-bad { background: alpha(__CHECK_BAD__, 0.18); }
+row.scc-check-good-cvd { background: alpha(__CHECK_GOOD_CVD__, 0.18); }
+row.scc-check-bad-cvd { background: alpha(__CHECK_BAD_CVD__, 0.18); }
+row.scc-check-good .title, row.scc-check-bad .title,
+row.scc-check-good-cvd .title, row.scc-check-bad-cvd .title { font-weight: bold; }
+row.scc-check-good .subtitle, row.scc-check-bad .subtitle,
+row.scc-check-good-cvd .subtitle, row.scc-check-bad-cvd .subtitle { font-weight: normal; opacity: 1; }
 .scc-send-steps {
     border-bottom: 1px solid alpha(currentColor, 0.14);
 }
@@ -317,6 +325,10 @@ def _accent_css(dark):
     accent = ui_tokens.ACCENT_DARK if dark else ui_tokens.ACCENT_LIGHT
     return (_CUT_SETTINGS_CSS
             .replace("__ACCENT__", accent)
+            .replace("__CHECK_GOOD__", ui_tokens.CHECK_GOOD[0])
+            .replace("__CHECK_BAD__", ui_tokens.CHECK_BAD[0])
+            .replace("__CHECK_GOOD_CVD__", ui_tokens.CHECK_GOOD[1])
+            .replace("__CHECK_BAD_CVD__", ui_tokens.CHECK_BAD[1])
             .replace("__ACCENT_FG__", ui_tokens.ACCENT_FG))
 
 
@@ -442,14 +454,15 @@ def sheet_request_current(current, returned):
 
 
 def design_review_pending(window):
-    reviewed = getattr(window, "reviewed_design", None)
-    return reviewed is not None and window.design is not None and window.design.project != reviewed
+    """Why Design must be reviewed before Send's job is cut, or "": it has unsent edits, or shows another design."""
+    return open_designs.pending_reason(getattr(window, "design", None), getattr(window, "reviewed_design", None),
+                                       getattr(window, "reviewed_document", None))
 
 
 def sheet_refusal(window):
     """Why Design or Printed Sheet must be reviewed before sending, or ""."""
-    if design_review_pending(window):
-        return send_sections.DESIGN_PENDING
+    if reason := design_review_pending(window):
+        return reason
     pdf_state = getattr(window, "pdf_check_state", sheet_mod.RegistrationDecision.NONE)
     if getattr(window, "pdf_bundle", None) and not getattr(window, "bundle_checked", False):
         return send_sections.bundle_refusal(row_error=False, has_artwork=True, check_state=pdf_state)
@@ -1175,9 +1188,10 @@ class Preview(Gtk.DrawingArea):
         bad_color = (0.85, 0.35, 0.0) if self.colorblind else (0.85, 0.2, 0.15)
 
         if j.registration:
-            # exclusion zones, so a collision is visible rather than described
+            # exclusion zones, so a collision is visible rather than described. Over a print
+            # they would hide the marks, so there they show only while the job has a problem.
             cr.set_source_rgba(*bad_color, 0.13)
-            for z in mk.corner_zones():
+            for z in mk.corner_zones() if pdf is None or j.blocked else ():
                 cr.rectangle(z.x, z.y, z.w, z.h)
                 cr.fill()
 
@@ -1247,36 +1261,23 @@ class Preview(Gtk.DrawingArea):
         # template wants them. This is the whole alignment question, visible.
         if pdf is not None and self.sheet is not None and j.registration:
             for fm in self.sheet.marks:
-                if fm.ink_box is not None:
-                    b = fm.ink_box
-                    good = fm.is_credible and (fm.error_mm or 0) <= 0.5
-                    cr.set_source_rgba(*(good_color if good else bad_color), 0.95)
-                    cr.set_dash([1.5, 0.8] if self.colorblind and not good else [])
-                    cr.set_line_width(max(hair, 0.4))
-                    cr.rectangle(b.x, b.y, b.w, b.h)
+                box = fm.ink_box if fm.matches else fm.expected_box
+                if not fm.matches:
+                    # The expected place is dashed; the ink found, if any, is solid.
+                    set_hex_source(cr, ui_tokens.check_color(False, self.colorblind))
+                    cr.set_line_width(2 * hair)
+                    cr.set_dash([5 * hair, 3 * hair])
+                    cr.rectangle(box.x, box.y, box.w, box.h)
                     cr.stroke()
                     cr.set_dash([])
-                    if self.colorblind:
-                        # Shape and text duplicate color, including on a
-                        # grayscale display or a monochrome screenshot.
-                        label = 'OK' if good else '!'
-                        size = max(2.5, 11 * hair)
-                        cr.select_font_face('Sans')
-                        cr.set_font_size(size)
-                        extents = cr.text_extents(label)
-                        cr.set_source_rgba(1, 1, 1, 0.95)
-                        cr.rectangle(b.x, b.y - size - 1, extents.width + 1.5, size + 1)
-                        cr.fill()
-                        cr.set_source_rgb(*(good_color if good else bad_color))
-                        cr.move_to(b.x + 0.5, b.y - 1)
-                        cr.show_text(label)
-                if fm.measured is not None:
-                    mx, my = fm.measured
-                    cr.move_to(mx - 2, my)
-                    cr.line_to(mx + 2, my)
-                    cr.move_to(mx, my - 2)
-                    cr.line_to(mx, my + 2)
-                    cr.stroke()
+                    if fm.ink_box is not None:
+                        cr.rectangle(fm.ink_box.x, fm.ink_box.y, fm.ink_box.w, fm.ink_box.h)
+                        cr.stroke()
+                # Beside the mark, toward its page corner, the same size at every zoom.
+                right, down = fm.outward
+                draw_check_badge(cr, (box.x2 if right > 0 else box.x) + right * 11 * hair,
+                                 (box.y2 if down > 0 else box.y) + down * 11 * hair,
+                                 10 * hair, fm.matches, self.colorblind, ring=0.15)
 
         # the registration origin: every cut coordinate is measured from here
         if not j.registration:
@@ -1456,6 +1457,8 @@ class Window(Adw.ApplicationWindow):
         self.active_job = None
         self._sheet_token = None
         self.imported = None
+        self.matrix_copy = self.last_matrix_copy = None   # copies in this job, and the last ones applied
+        self.copies_hid_marks = False   # applying them turned the mark scan off
         self._send_source = None
         self._send_mode = "simple"
         self._send_profiles = ()
@@ -1468,6 +1471,8 @@ class Window(Adw.ApplicationWindow):
         self.design = None
         self.exported_design = None  # (bundle path, design project) from Design's last Print & Cut export
         self.reviewed_design = self.design_origin = None
+        # The Design tabs that Send's job, Send's own artwork, and that export were taken from or seen with.
+        self.reviewed_document = self.origin_document = self.exported_document = None
         self._close_confirmed = False
         self._building = False
         self._sending = False
@@ -1490,7 +1495,7 @@ class Window(Adw.ApplicationWindow):
         self._switching = 0          # above zero while this window chooses the dock's tab itself
         self._adopting = False       # true while Design is given Send's job as its document
         self._followed = None        # what the untouched design was last drawn from
-        self._sent_project = None    # the design as it stood when Send was last put on view
+        self._sent_project = self._sent_document = None    # the design, and its tab, when Send was last put on view
         self.design_follows = False  # whether the design is Send's job as Cutline drew it
 
         # One window: Design fills it, and Send is a tab of Design's dock (build_design).
@@ -1599,7 +1604,7 @@ class Window(Adw.ApplicationWindow):
         self.advanced_toggle.connect('toggled',
             lambda toggle: self.advanced_panel.set_visible(toggle.get_active()))
 
-        self.banner = Adw.Banner(revealed=False)
+        self.banner = Adw.Banner(revealed=False, use_markup=False)
         self.bundle_banner = Adw.Banner(
             title="The cut paths are locked to the printed sheet.",
             button_label="Open Printed Sheet", revealed=False)
@@ -1664,6 +1669,7 @@ class Window(Adw.ApplicationWindow):
          ("Save Design and Material as .2mf…", "save-2mf", "on_save_package", None)),
         # The same two choices as Send's "What to cut", by the same names.
         (("Edit in Design", "design", "edit_in_design", None),
+         ("Matrix Copy…", "matrix-copy", "open_matrix_copy", None),
          ("Use Card Layout", "reset-layout", "on_clear_artwork", None)),
         (("Export Cut Templates…", "export-templates", "on_export", None),),
         # The material library's commands: Send shows no buttons for them.
@@ -1696,6 +1702,7 @@ class Window(Adw.ApplicationWindow):
         self.close_print_action = self.workspace_actions.lookup_action("close-print")
         self.paired_cut_action = self.workspace_actions.lookup_action("paired-cut")
         self.package_action = self.workspace_actions.lookup_action("save-2mf")
+        self.matrix_copy_action = self.workspace_actions.lookup_action("matrix-copy")
         self.reset_layout_action = self.workspace_actions.lookup_action("reset-layout")
         for _label, name in self.SEND_SECTIONS:
             command(name, lambda name=name: self.open_send_section(name))
@@ -1790,6 +1797,8 @@ class Window(Adw.ApplicationWindow):
         self.show_workspace(True)
         design.on_send_toggled = self.choose_workspace
         design.on_changed = self.design_edited
+        design.on_tab_chosen = self.design_tab_chosen
+        design.document.placeholder = not (self.imported or self.template_shapes)
         self.update_send_actions()
 
     def paint_preview_rulers(self, cr, width, height):
@@ -1825,6 +1834,7 @@ class Window(Adw.ApplicationWindow):
             PaletteCommand("Open File…", "File", self.on_open_any, "Ctrl+O", "svg dxf pdf zip 2mf"),
             PaletteCommand("Open Print File…", "File", self.on_pick_pdf, "", "pdf sheet"),
             PaletteCommand("Check PDF Marks", "Printed Sheet", lambda: click(self.measure_button), "", "registration align"),
+            PaletteCommand("Matrix Copy…", "Send", self.open_matrix_copy, "", "repeat grid rows columns fill page"),
             PaletteCommand("Toggle Tool Path", "View", lambda: click(self.toolpath_toggle), "", "preview animation"),
             PaletteCommand("Dial In a Material…", "Cutter", lambda: click(self.material_guide), "", "test pass stock"),
             PaletteCommand("Calibrate Cutter…", "Cutter", self.open_machine_calibration, "", "offset distance"),
@@ -2069,6 +2079,10 @@ class Window(Adw.ApplicationWindow):
         self.reset_layout_action.set_enabled(editable and can_reset_layout)
         self.use_generated.set_sensitive(editable and can_reset_layout)
         self.use_generated.set_visible(can_reset_layout)
+        self.matrix_copy_action.set_enabled(self.can_matrix_copy())
+        self.matrix_copy_button.set_sensitive(self.can_matrix_copy())
+        self.matrix_copy_button.set_visible(self.imported is not None and self.pdf_bundle is None)
+        self.matrix_copy_button.set_label(matrix_copy.button_label(self.matrix_copy))
         self.use_generated.set_tooltip_text(
             "Discard the custom cut template and restore the generated card layout."
             if can_reset_layout
@@ -2602,6 +2616,10 @@ class Window(Adw.ApplicationWindow):
                           margin_top=6, margin_bottom=6, margin_start=12, margin_end=12)
         # Side by side, or one under the other where the Send tab is too narrow for both.
         actions.append(wrapping_row(open_btn, draw_btn, fill=True))
+        self.matrix_copy_button = Gtk.Button(label=matrix_copy.button_label(None), visible=False)
+        self.matrix_copy_button.set_tooltip_text("Cut the whole job several times on one sheet, in rows and columns.")
+        self.matrix_copy_button.connect("clicked", lambda *_: self.open_matrix_copy())
+        actions.append(self.matrix_copy_button)
         actions.append(self.use_generated)
         gsrc.add(self.import_row)
         gsrc.add(Adw.PreferencesRow(child=actions, activatable=False, selectable=False))
@@ -2662,7 +2680,7 @@ class Window(Adw.ApplicationWindow):
 
         g4 = Adw.PreferencesGroup(title="Templates")
         row = Adw.ActionRow(
-            title="Write SVG, DXF and a proof",
+            use_markup=False, title="Write SVG, DXF and a proof",
             subtitle=str(config.TEMPLATE_DIR))
         btn = Gtk.Button(label="Export")
         btn.set_valign(Gtk.Align.CENTER)
@@ -2727,8 +2745,9 @@ class Window(Adw.ApplicationWindow):
         page.add(g)
 
         self.sheet_result_group = g2 = Adw.PreferencesGroup(title="PDF registration check")
-        self.sheet_result = Adw.ActionRow(title="Not checked", subtitle="")
-        self.sheet_result.set_subtitle_lines(0)
+        self.sheet_result = CheckResultRow("Not checked")
+        self.sheet_result.set_colorblind(self.preview.colorblind)
+        self.colorblind_toggle.connect('toggled', lambda toggle: self.sheet_result.set_colorblind(toggle.get_active()))
         g2.add(self.sheet_result)
         self.sheet_marks_expander = Adw.ExpanderRow(title="Mark coordinates", visible=False)
         self.sheet_marks_details = Adw.ActionRow(title="", subtitle="")
@@ -2737,6 +2756,7 @@ class Window(Adw.ApplicationWindow):
         g2.add(self.sheet_marks_expander)
         self.scan_result = Adw.ActionRow(title="Last cutter scan")
         self.scan_result.set_subtitle_lines(0)
+        self.scan_result.set_use_markup(False)
         self.scan_result.set_visible(False)
         copy_scan_btn = Gtk.Button(label="Copy Details", valign=Gtk.Align.CENTER)
         copy_scan_btn.set_tooltip_text("Copy the last cutter scan details.")
@@ -2925,6 +2945,7 @@ class Window(Adw.ApplicationWindow):
         g2.add(self.r_bluetooth)
         self.connection_status = Adw.ActionRow(title="Cutter status")
         self.connection_status.set_subtitle_lines(0)
+        self.connection_status.set_use_markup(False)  # errors may contain "<" or "&"
         # Offered only while no cutter is available, as in Silhouette Studio.
         self._manual_scanning = False
         self.scan_cutters_button = Gtk.Button(label=cutters.SCAN_LABEL, valign=Gtk.Align.CENTER,
@@ -3292,6 +3313,12 @@ class Window(Adw.ApplicationWindow):
             except OSError as exc:
                 self.toast(f'Could not save the units: {exc}')
 
+    def save_preference(self, save, value):
+        try:
+            save(value)
+        except OSError as exc:
+            self.toast(f'Could not save preference: {exc}')
+
     def set_theme(self, name):
         apply_theme(name, self.get_display(), config.text_size())
         try:
@@ -3358,6 +3385,7 @@ class Window(Adw.ApplicationWindow):
         options = profile.options()
         was, self._suppress = self._suppress, True
         self.imported = None
+        self.set_matrix_copy(None)
         self.forget_sent_design()
         self.template_shapes = ()
         self.source_kind, self.source_name = sources.CARD, ""
@@ -3440,6 +3468,7 @@ class Window(Adw.ApplicationWindow):
             weed_border_mm=self.r_weed_border.get_value() if self.imported else 0,
             weed_lines=(list(toolpath.WEED_LINES)[self.r_weed_lines.get_selected()]
                         if self.imported and self.r_weed_border.get_value() else "none"),
+            copies=self.matrix_copy,
         )
         if holder_profiles and send_mode != "simple":
             options["holder_profiles"] = self.holder_state.profiles(*self.current_holder_profile())
@@ -3514,7 +3543,7 @@ class Window(Adw.ApplicationWindow):
             if missing:  # never cut a missing material with other settings unseen
                 active = False
                 self._send_missing[key] = missing
-            row = Adw.ExpanderRow(title=key, subtitle=" · ".join(
+            row = Adw.ExpanderRow(title=key, use_markup=False, subtitle=" · ".join(   # a layer name may contain "&"
                 (f"{len(paths)} {p_unit}", *send_sections.group_notes(extra, missing))), expanded=len(found) <= 4)
             enabled = _switch("Send this group", active)
             preset = _combo("Preset", names, names.index(preset_name) if preset_name in names else 0)
@@ -3554,7 +3583,7 @@ class Window(Adw.ApplicationWindow):
         out = []
         for part in self.r_skip.get_text().replace(";", ",").split(","):
             part = part.strip()
-            if part.isdigit():
+            if part.isdecimal():
                 out.append(int(part))
         return tuple(sorted(set(out)))
 
@@ -3603,8 +3632,7 @@ class Window(Adw.ApplicationWindow):
             if orientation_changed:
                 self.preview.set_pdf()
             self.scan_result.set_visible(False)
-            self.sheet_result.set_title('Registration settings changed')
-            self.sheet_result.set_subtitle('Recheck after layout or mark changes.')
+            self.sheet_result.show_result(None, 'Registration settings changed', 'Check PDF Marks again.')
             self.update_send_actions()
 
     def _update_weed_controls(self):
@@ -4131,15 +4159,18 @@ class Window(Adw.ApplicationWindow):
             return
         dialog = Gtk.FileDialog(title="Open Cut Template")
         filt = Gtk.FileFilter()
-        filt.set_name("Cut templates (SVG, DXF, Studio3, 2MF, StencilCraft)")
+        filt.set_name("Cut templates (SVG, DXF, GSD, Studio3, 2MF, StencilCraft, embroidery)")
         filt.add_pattern("*.svg")
         filt.add_pattern("*.SVG")
         filt.add_pattern("*.dxf")
         filt.add_pattern("*.DXF")
         filt.add_pattern("*.studio3")
         filt.add_pattern("*.STUDIO3")
+        filt.add_suffix("gsd")
         filt.add_suffix("2mf")
         filt.add_suffix("stencilcraft")
+        for suffix in sources.EMBROIDERY_SUFFIXES:
+            filt.add_suffix(suffix[1:])
         filters = Gio.ListStore.new(Gtk.FileFilter)
         filters.append(filt)
         dialog.set_filters(filters)
@@ -4191,20 +4222,21 @@ class Window(Adw.ApplicationWindow):
         if target == "design":
             self.on_edit_template()
             if not self.send_open:
-                self.design.open_path(path)
+                self.design.open_recent(path)
         elif target == "print":
             self.open_print_path(path)
         elif target == "cut":
             self.load_artwork_file(path)
         else:
-            self.toast(f"Cannot open {path.name}. Use a design, SVG, DXF, Studio3, AI, EPS, "
-                       "PDF, or Print & Cut ZIP.")
+            self.toast(f"Cannot open {path.name}. Use a design, SVG, DXF, GSD, Studio3, AI, EPS, "
+                       "embroidery, PDF, or Print & Cut ZIP.")
 
     def edit_in_design(self):
         """Open what Send will cut in Design: the design itself, or Send's cut
         paths as a new design."""
         if self.source_kind == sources.DESIGN and self.design is not None:
             self.on_edit_template()
+            self.show_open_design(self.reviewed_document)
         else:
             self.on_edit_template(replace_design=True)
 
@@ -4326,7 +4358,7 @@ class Window(Adw.ApplicationWindow):
         finally:
             self._switching -= 1
         if on:
-            self._sent_project = self.design.project
+            self._sent_project, self._sent_document = self.design.project, self.design.document
             self.preview.set_visible(True)
             self.preview.queue_draw()   # on the mat and under the rulers the design shows now
             self.preview.grab_focus()   # not the canvas under it: its keys edit the design
@@ -4350,7 +4382,8 @@ class Window(Adw.ApplicationWindow):
         """The design changed while Send covers it (Undo, a toolbar command, a
         file opened): show it, so the change is seen. Send takes the design
         again when its tab is next chosen."""
-        if (self.send_open and not self._adopting and self.design.project != self._sent_project
+        if (self.send_open and not self._adopting
+                and (self.design.project != self._sent_project or self.design.document is not self._sent_document)
                 and self.may_open_design(quiet=True)):
             self.show_workspace(False)
 
@@ -4364,6 +4397,8 @@ class Window(Adw.ApplicationWindow):
         if self.pdf_bundle and exported is not None and self.pdf_path == exported[0] and not replacing:
             # The bundle is this design's own export: go back to the design.
             # Send says to export again if it changes.
+            if not quiet:
+                self.show_open_design(self.exported_document)
             return True
         if self.pdf_bundle:
             if quiet:
@@ -4396,22 +4431,27 @@ class Window(Adw.ApplicationWindow):
         registration = Registration.from_marks(plan.marks) if plan.registration else None
         return Project(plan.grid.sheet_w_mm, plan.grid.sheet_h_mm, shapes, registration, plan.mat)
 
-    def give_design(self, project, plan, *, follows=True, keep_view=False):
+    def give_design(self, project, plan, *, follows=True, keep_view=False, own_tab=False):
         """Make a project drawn from Send's job the design's document. The design then counts
         as seen: only later edits replace Send's artwork. `follows`: Send's job may draw it
         again while nobody works on it (a blank page started from Send does not). `keep_view`:
-        leave the zoom and position as they are."""
+        leave the zoom and position as they are. `own_tab`: open it beside the other designs,
+        or in the open tab if nobody has touched it."""
         self._adopting = True
         try:
-            self.design.replace_document(project, keep_view=keep_view)
+            if own_tab:
+                self.design.open_document(project)
+            else:
+                self.design.replace_document(project, keep_view=keep_view)
         finally:
             self._adopting = False
         self.design.cutter = plan.device
         self.design.menu_actions.lookup_action('holder-2').set_enabled(plan.device.two_tools)
         self.forget_sent_design()
+        self.design.document.placeholder = follows and not (self.imported or self.template_shapes)
         self.design_follows = follows
         self._followed = self.follow_key(plan)
-        self._sent_project = self.design.project
+        self._sent_project, self._sent_document = self.design.project, self.design.document
 
     def follow_key(self, plan):
         """What job_project draws a design from. The same key draws the same design."""
@@ -4428,6 +4468,7 @@ class Window(Adw.ApplicationWindow):
         edited, opened from a file, started as a new document or saved."""
         design = self.design
         return (design is not None and self.design_follows and self.reviewed_design is None
+                and design.document is self.origin_document
                 and design.project_path is None and design.source_name is None
                 and design.project == self.design_origin and design.project == design.saved)
 
@@ -4468,6 +4509,7 @@ class Window(Adw.ApplicationWindow):
         if plan is None:
             self.toast('Select a sheet before opening Design.')
             return
+        from . import editor_model
         try:
             project = self.job_project(plan, blank=blank)
         except ValueError as error:
@@ -4476,21 +4518,29 @@ class Window(Adw.ApplicationWindow):
         if not blank and (packaged := self.packaged_project()) is not None:
             project = packaged   # the design inside a .2mf, with its layers, not its cut paths
 
-        def open_document():
-            self.give_design(project, plan, follows=not blank)
-            self.show_workspace(False)
-            if blank:
-                # A blank start: New Document chooses the page, as in the Craft apps.
-                self.design.new_document()
-
-        self.design.confirm_discard(open_document)
+        self.give_design(project, plan, follows=not blank, own_tab=True)
+        self.show_workspace(False)
+        if problem := editor_model.unsaveable(project):   # a cut file's page may be longer than a design's
+            self.design.show_message(f"This design cannot be saved. {problem}", level="warning")
+        if blank:
+            # A blank start: New Document chooses the page, as in the Craft apps.
+            self.design.new_document()
 
     def send_from_design(self, *_args):
-        """Hand off the current design or explain why it cannot be sent.
+        """Hand off the design in the open tab or explain why it cannot be sent.
         Returns whether Send is on view."""
-        from .editor_model import send_handoff, sticker_send_refusal
+        from .editor_model import sticker_send_refusal
 
-        verdict, detail = send_handoff(self.design.project, self.design_origin, self.reviewed_design)
+        verdict, detail = open_designs.handoff(
+            self.design, origin=self.design_origin, origin_document=self.origin_document,
+            sent=self.reviewed_design, sent_document=self.reviewed_document,
+            exported=self.held_export(), exported_document=self.exported_document)
+        if self._sending or self._job_locked:
+            # A running job keeps its artwork, and its Pause and Cancel buttons are in Send.
+            self.show_send()
+            if verdict != "keep":
+                self.toast("Wait for the cutter to finish, then send the design again.")
+            return True
         if verdict == "invalid":
             self.design.show_message(detail, level='warning')
             return False
@@ -4511,8 +4561,27 @@ class Window(Adw.ApplicationWindow):
     def forget_sent_design(self):
         """Send has artwork of its own now: the design as it stands counts as
         seen, so only later edits replace that artwork."""
-        self.reviewed_design = None
-        self.design_origin = self.design.project if getattr(self, "design", None) is not None else None
+        self.reviewed_design = self.reviewed_document = None
+        design = getattr(self, "design", None)
+        self.design_origin = design.project if design is not None else None
+        self.origin_document = design.document if design is not None else None
+
+    def forget_design_origin(self):
+        """The person went to another open design: going to Send from it sends it, edited or not."""
+        self.design_origin = self.origin_document = None
+        self.update_send_actions()
+
+    def design_tab_chosen(self):
+        """Another open design was chosen by its tab. Send shows the job of the one it was given, so
+        the design comes on view, and Send takes it when its tab is next chosen."""
+        self.forget_design_origin()
+        if self.send_open and self.may_open_design(quiet=True):
+            self.show_workspace(False)
+
+    def show_open_design(self, document):
+        """Go to a design's tab, if it is still open."""
+        if document is not None and document in self.design.designs:
+            self.design.show_design(document)
 
     def show_send(self, *_args):
         """Put Send on view as it stands, at the section it was left on. The
@@ -4583,32 +4652,43 @@ class Window(Adw.ApplicationWindow):
             dialog.set_default_response("keep")
             dialog.set_close_response("keep")
 
+            def quit_now():
+                if self.cut_control is not None:
+                    try:
+                        self.cut_control.cancel()
+                    except Exception:  # noqa: BLE001 - quitting anyway
+                        pass
+                self._close_confirmed = True
+                self.close()
+
             def answered(_dialog, response):
                 if response == "quit":
-                    if self.cut_control is not None:
-                        try:
-                            self.cut_control.cancel()
-                        except Exception:  # noqa: BLE001 - quitting anyway
-                            pass
-                    self._close_confirmed = True
-                    self.close()
+                    if self.design is None:
+                        quit_now()
+                    else:
+                        self.design.settle_edits()
+                        self.design.confirm_close(quit_now)
 
             dialog.connect("response", answered)
             dialog.present(self)
             return True
-        if self._close_confirmed or self.design is None or not self.design.dirty:
+        if self._close_confirmed or self.design is None:
+            return False
+        self.design.settle_edits()
+        if not self.design.designs.unsaved():
             return False
 
         def discard():
             self._close_confirmed = True
             self.close()
 
-        self.design.confirm_discard(discard)
+        self.design.confirm_close(discard)
         return True
 
     def apply_project_page(self, project):
         self.r_mat.set_selected(list(graphtec.MAT_OPTIONS).index(project.mat))
         self.r_register.set_active(project.registration is not None)
+        self.copies_hid_marks = False   # the project says whether to scan, not the job before it
         self.r_separate.set_active(False)
         self.design_mark_shape = None
         if (marks := project.registration) is not None:
@@ -4628,6 +4708,7 @@ class Window(Adw.ApplicationWindow):
         if not artwork.paths or any(path.length_mm() <= 0 for path in artwork.paths):
             self.design.show_message('Draw or resize the paths before reviewing.', level='warning')
             return False
+        self.clear_bundle()   # a Print & Cut file's marks and layout are not this design's
         self.tuning = False
         group_defaults = send_defaults(project, artwork)
         self.template_shapes = project.shapes
@@ -4641,11 +4722,9 @@ class Window(Adw.ApplicationWindow):
             self.apply_project_page(project)
         finally:
             self._suppress = False
-        design_path = getattr(self.design, 'project_path', None)
-        design_name = design_path.name if design_path else (getattr(self.design, 'source_name', None) or 'Untitled')
-        self.set_artwork(artwork, design_name, group_defaults, kind=sources.DESIGN,
+        self.set_artwork(artwork, self.design.document.name, group_defaults, kind=sources.DESIGN,
                          group_overrides=send_overrides(project, artwork))
-        self.reviewed_design = project
+        self.reviewed_design, self.reviewed_document = project, self.design.document
         self.show_send()
         self.stack.set_visible_child_name("cut")
         return True
@@ -4653,6 +4732,7 @@ class Window(Adw.ApplicationWindow):
     def set_artwork(self, artwork, name, group_defaults=None, *, kind=None, group_overrides=None):
         self.forget_sent_design()
         self.imported = artwork
+        self.set_matrix_copy(None, restore_marks=kind != sources.DESIGN)   # a design brings its own setting
         self.source_kind = kind or (sources.CARD if artwork is None else sources.CUT_FILE)
         self.source_name = name if artwork is not None else ""
         self._send_defaults = group_defaults or {}
@@ -4672,6 +4752,50 @@ class Window(Adw.ApplicationWindow):
         self.r_color.set_selected(0)
         self._suppress = was
         self.on_changed()
+
+    def can_matrix_copy(self):
+        return (self.imported is not None and self.pdf_bundle is None and not self.tuning
+                and not self._job_locked and not self._sending)
+
+    def set_matrix_copy(self, copies, *, restore_marks=True):
+        """Copies are cut without the mark scan. Taking them away turns it back on if they turned it off."""
+        copies = matrix_copy.in_force(copies)
+        was, self._suppress = self._suppress, True
+        if copies and self.r_register.get_active():
+            self.copies_hid_marks = True
+            self.r_register.set_active(False)
+        elif not copies:
+            if self.copies_hid_marks and restore_marks:
+                self.r_register.set_active(True)
+            self.copies_hid_marks = False
+        self._suppress = was
+        self.matrix_copy = copies
+        self.last_matrix_copy = copies or self.last_matrix_copy
+
+    def open_matrix_copy(self):
+        """Repeat the whole job in rows and columns on the sheet."""
+        from .gtk_matrix_copy import MatrixCopyDialog
+
+        if not self.can_matrix_copy():
+            self.toast("Open a cut file or send a design first. Printed sheets cannot be copied.")
+            return None
+        options = self.options()
+
+        def chosen(copies):
+            if not self.can_matrix_copy():
+                return
+            self.set_matrix_copy(copies)
+            was, self._suppress = self._suppress, True
+            self.r_skip.set_text("")   # the numbers belonged to the paths as they were
+            self._suppress = was
+            self.on_changed()
+
+        dialog = self.matrix_copy_dialog = MatrixCopyDialog(
+            self, options["imported"], job_mod.sheet_size_mm(**options), chosen, active=self.matrix_copy is not None,
+            options=matrix_copy.starting_options(self.last_matrix_copy, self.matrix_copy),
+            registration=options["registration"])
+        dialog.present()
+        return dialog
 
     def _update_document_sheet(self, artwork):
         sheets = sorted(geometry.SHEETS)
@@ -4693,6 +4817,8 @@ class Window(Adw.ApplicationWindow):
             return
         self.clear_bundle()
         self.imported = None
+        self.set_matrix_copy(None)
+        self.forget_sent_design()
         self.template_shapes = ()
         was, self._suppress = self._suppress, True
         self.r_layout_preset.set_selected(0)
@@ -4793,8 +4919,7 @@ class Window(Adw.ApplicationWindow):
         self.preview.set_pdf()
         self.sheet_row.set_title('No print file open')
         self.sheet_row.set_subtitle('Open a printed PDF.')
-        self.sheet_result.set_title('Not checked')
-        self.sheet_result.set_subtitle('')
+        self.sheet_result.show_result(None, 'Not checked')
         self.scan_result.set_visible(False)
         self.r_sheet_page.set_title('PDF page')
         self.r_sheet_page.set_subtitle('')
@@ -4830,12 +4955,11 @@ class Window(Adw.ApplicationWindow):
         self.set_artwork(artwork, self.pdf_path.name if self.pdf_path else (row.get('svg') or row['cutFile']),
                          kind=sources.PRINT_AND_CUT)
         if self.bundle_row_error:
-            self.sheet_result.set_title("Could not open cut paths")
-            self.sheet_result.set_subtitle(self.bundle_row_error)
+            self.sheet_result.show_result(False, "Could not open cut paths", self.bundle_row_error)
 
     def describe_bundle_sheet(self, row):
         self.sheet_row.set_subtitle(
-            f'Sheet {row["sheet"]} · PDF front page {row["frontPage"]}\n'
+            f'{self.pdf_bundle.describe(row)}\n'
             + self.pdf_bundle.mat_placement())
 
     def on_save_bundle_file(self, *_args):
@@ -4916,12 +5040,19 @@ class Window(Adw.ApplicationWindow):
         self.measure_sheet()
         self.stack.set_visible_child_name("sheet")
 
-    def open_exported_bundle(self, path, project):
+    def held_export(self):
+        """The project of Design's last Print & Cut export while Send holds it, or None."""
+        path, project = self.exported_design or (None, None)
+        return project if self.pdf_bundle is not None and self.pdf_path == path else None
+
+    def open_exported_bundle(self, path, project, document=None):
         """Export Print & Cut from Design: open it in Printed Sheet straight
         away instead of a trip through the file manager. Returns whether it opened."""
         if self._job_locked or self._sending or not self.load_bundle_path(path):
             return False
         self.exported_design = (path, project)
+        # The design it was exported from, which may no longer be the one in the open tab.
+        self.exported_document = document or (self.design.document if self.design is not None else None)
         self.update_send_actions()
         return True
 
@@ -4929,7 +5060,8 @@ class Window(Adw.ApplicationWindow):
         """A matched Print & Cut file as Send's printed sheet and cut paths."""
         try:
             matched = bundle.load(path)
-            row = matched.rows[0]
+            first = matched.first_cut
+            row = matched.rows[first]
             artwork = matched.artwork(row) if 'svg' in row else None
         except bundle.BundleError as exc:
             self.toast(str(exc))
@@ -4948,7 +5080,7 @@ class Window(Adw.ApplicationWindow):
         self.r_sheet_page.set_title('Matched sheet')
         self.r_sheet_page.set_subtitle('which matched sheet to check and cut')
         self.r_sheet_page.get_adjustment().set_upper(len(matched.rows))
-        self.r_sheet_page.set_value(1)
+        self.r_sheet_page.set_value(first + 1)
         self._suppress = False
         self.describe_bundle_sheet(row)
         self.update_sheet_controls()
@@ -4980,8 +5112,7 @@ class Window(Adw.ApplicationWindow):
             self.toast("Load a PDF and fix the layout first.")
             return
         self.scan_result.set_visible(False)
-        self.sheet_result.set_title("Checking PDF marks…")
-        self.sheet_result.set_subtitle("")
+        self.sheet_result.show_result(None, "Checking PDF marks…")
         marks = matched.marks() if matched else self.job.marks
         page = int(self.r_sheet_page.get_value())
         if matched:
@@ -5022,8 +5153,7 @@ class Window(Adw.ApplicationWindow):
         self.checked_marks = None
         self.preview.set_sheet(None)
         self.preview.set_pdf()
-        self.sheet_result.set_title("Could not check PDF marks")
-        self.sheet_result.set_subtitle(message)
+        self.sheet_result.show_result(False, "Could not check PDF marks", message)
         if hasattr(self, "sheet_marks_expander"):
             self.sheet_marks_expander.set_visible(False)
         self.rebuild()
@@ -5046,16 +5176,7 @@ class Window(Adw.ApplicationWindow):
                                 else sheet_mod.RegistrationDecision.PASSED)
         self.preview.set_sheet(report)
         self.preview.set_pdf(png, report.page_w_mm, report.page_h_mm)
-        summary_lines = []
-        if getattr(report, 'preview_rotation', 0) in (90, 270):
-            summary_lines.append('Load sheet face-up as shown in preview.')
-        if problems:
-            summary_lines.extend((report.diagnosis(), *problems))
-        p_unit = "problem" if len(problems) == 1 else "problems"
-        self.sheet_result.set_title(
-            "PDF marks match the template" if not problems
-            else f"PDF marks need attention · {len(problems)} {p_unit}")
-        self.sheet_result.set_subtitle("\n".join(summary_lines))
+        self.sheet_result.show_result(not problems, *report.result(problems))
         if hasattr(self, "sheet_marks_expander"):
             mark_lines = "\n".join(m.describe() for m in report.marks)
             self.sheet_marks_details.set_subtitle(mark_lines)
@@ -5167,7 +5288,8 @@ class Window(Adw.ApplicationWindow):
         preset = getattr(self, "_materials", {}).get(self._text(self.r_preset))
         if preset is None or preset.origin == "measured":
             return
-        config.set_preset_tested(preset.name, self.r_preset_tested.get_active())
+        self.save_preference(lambda tested: config.set_preset_tested(preset.name, tested),
+                             self.r_preset_tested.get_active())
         self._on_select_material_preset()
         self._update_summary_note()
 
@@ -5177,7 +5299,8 @@ class Window(Adw.ApplicationWindow):
         name = self._text(self.r_preset)
         if not name:
             return
-        config.set_preset_favorite(name, self.favorite_preset_btn.get_active())
+        self.save_preference(lambda favorite: config.set_preset_favorite(name, favorite),
+                             self.favorite_preset_btn.get_active())
         self.refresh_preset_choices(name)
         self._on_select_material_preset()
 
@@ -5208,8 +5331,8 @@ class Window(Adw.ApplicationWindow):
                 self.toast(f"Could not remove '{name}'.")
                 return
             if not restore:
-                config.set_preset_tested(name, False)
-                config.set_preset_favorite(name, False)
+                self.save_preference(lambda tested: config.set_preset_tested(name, tested), False)
+                self.save_preference(lambda favorite: config.set_preset_favorite(name, favorite), False)
             self.holder_state.forget(name)
             self.refresh_preset_choices()
             self._load_materials()
@@ -5377,13 +5500,21 @@ class Window(Adw.ApplicationWindow):
     def on_save_calibration(self, *_a):
         dx = round(self.r_cal_x.get_value(), 3)
         dy = round(self.r_cal_y.get_value(), 3)
-        config.save_cut_offset(dx, dy)
+        try:
+            config.save_cut_offset(dx, dy)
+        except OSError as error:
+            self.toast(f"Could not save the offset. {error}")
+            return
         self.toast(f"Offset saved: X {dx:+g}, Y {dy:+g} mm")
         self.update_machine_calibration()
         self.rebuild()
 
     def clear_software_offset(self, *_a):
-        config.save_cut_offset(0.0, 0.0)
+        try:
+            config.save_cut_offset(0.0, 0.0)
+        except OSError as error:
+            self.toast(f"Could not clear the offset. {error}")
+            return
         self.r_cal_x.set_value(0.0)
         self.r_cal_y.set_value(0.0)
         self.toast("Cutline offset cleared.")
@@ -5718,6 +5849,7 @@ class Window(Adw.ApplicationWindow):
                            tooltip_text="Reset cutter offset and distance to zero.")
         reset.connect("clicked", lambda *_: self.store_machine_calibration("reset"))
         self.machine_status.add_suffix(reset)
+        self.machine_status.set_use_markup(False)
         self.machine_offset_warning, _ = action(
             status_group, "Cutline offset is on", "", "Clear", self.clear_software_offset)
         self.machine_offset_warning.set_visible(False)
@@ -5739,7 +5871,7 @@ class Window(Adw.ApplicationWindow):
         offset_group.add(self.r_machine_y)
         self.r_machine_absolute = Adw.SwitchRow(
             title="Replace stored total",
-            subtitle="Adds to stored values when off, or replaces stored offset and distance when on.")
+            subtitle="Adds to the stored offset when off, or replaces it when on.")
         self.r_machine_absolute.connect("notify::active", self.on_machine_mode_changed)
         offset_group.add(self.r_machine_absolute)
         offset = Gtk.Button(label="Save Hardware Offset", halign=Gtk.Align.END, margin_top=8,
@@ -6432,7 +6564,8 @@ class Window(Adw.ApplicationWindow):
             return
 
         def update(devices, error):
-            button.set_sensitive(True)
+            if button is not None:
+                button.set_sensitive(True)
             self._manual_scanning = False
             if mode != self._connection_mode():
                 self._update_scan_ui()
@@ -6460,7 +6593,8 @@ class Window(Adw.ApplicationWindow):
                 devices, error = [], f"Bluetooth scan failed: {exc}"
             self._idle(update, devices, error)
 
-        button.set_sensitive(False)
+        if button is not None:   # the Cutter menu and the command palette have no button of their own
+            button.set_sensitive(False)
         self._manual_scanning = True
         self._update_scan_ui()
         threading.Thread(target=work, daemon=True).start()
@@ -6858,7 +6992,7 @@ class Window(Adw.ApplicationWindow):
         if response != "cut":
             return
         if tested_check is not None and tested_check.get_active() and untested_presets:
-            config.set_presets_tested(untested_presets, True)
+            self.save_preference(lambda tested: config.set_presets_tested(untested_presets, tested), True)
             self._on_select_material_preset()
             self._update_summary_note(j)
         if refusal := sheet_refusal(self):

@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from cutline import actions, cli, editor_model, graphtec, importer, job, presets, sources, twomf
+from cutline import actions, cli, editor_model, graphtec, importer, job, preset_files, presets, sources, twomf
 
 STUDIO3 = Path(__file__).parent / "fixtures" / "studio3" / "letter-catan-v2.studio3"
 VINYL = presets.Preset("Glossy vinyl", "Settings you saved.", "measured",
@@ -34,6 +34,28 @@ class TestTwoMF(unittest.TestCase):
         self.assertEqual(package.studio3, STUDIO3.read_bytes())
         self.assertEqual(package.materials, (VINYL,))
         self.assertEqual(package.selected, "Glossy vinyl")
+
+    def test_damaged_lzma_packages_are_refused(self):
+        package = twomf.read(self.write())
+        with zipfile.ZipFile(self.package) as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+        with zipfile.ZipFile(self.package, "w", zipfile.ZIP_LZMA) as archive:
+            for name, data in members.items():
+                archive.writestr(name, data)
+            at = archive.getinfo(twomf.DESIGN).header_offset
+        self.assertEqual(twomf.read(self.package), package)
+        data = bytearray(self.package.read_bytes())
+        start = at + 30 + len(twomf.DESIGN) + 9     # past the header, the name and LZMA's own properties
+        data[start:start + 64] = b"\xff" * 64
+        self.package.write_bytes(data)
+        with self.assertRaisesRegex(twomf.TwoMFError, "Could not read the .2mf package"):
+            twomf.read(self.package)
+
+    def test_a_deeply_nested_presets_file_is_refused(self):
+        path = self.folder / "presets.json"
+        path.write_text("[" * 200_000)
+        with self.assertRaisesRegex(preset_files.PresetFileError, "nested too deeply"):
+            preset_files.read(path)
 
     def test_plain_presets_and_packages_keep_the_older_file_shape(self):
         plain = dataclasses.replace(VINYL, settings=dict(VINYL.settings, pass_stages=()))
@@ -349,6 +371,15 @@ class TestSendAndCutter(unittest.TestCase):
         rows["Die"] = (True, "Cardstock", 2, 2)
         studio3, *_ = twomf.from_send(LAYERED, None, "layer", rows, VINYL, presets.DEFAULT_CUTTER)
         self.assertTrue(studio3.startswith(b"silhouette05;"), "a Studio3 beside the project when one can be written")
+
+    def test_a_design_with_score_lines_has_no_studio3_that_older_releases_would_cut(self):
+        import dataclasses
+        score = dataclasses.replace(LAYERED, shapes=(dataclasses.replace(LAYERED.shapes[0], action="Score"),
+                                                     *LAYERED.shapes[1:]))
+        rows = {"Die": (True, "Cardstock", 2, 2), "Kiss": (True, actions.CURRENT_SETTINGS, None, 1)}
+        studio3, _materials, project, _send = twomf.from_send(score, None, "layer", rows, VINYL, presets.DEFAULT_CUTTER)
+        self.assertIsNone(studio3)
+        self.assertIsNotNone(project)
 
     def test_from_send_keeps_color_groups_for_a_studio3(self):
         rows = {"#ff0000": (True, "Cardstock", None, 1)}

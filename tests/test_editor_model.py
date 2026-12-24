@@ -813,3 +813,38 @@ class TestArrange(unittest.TestCase):
         shapes, made = editor_model.arrange((a, b, c, d), (1, 3), "back")
         self.assertEqual(shapes, (b, d, a, c))
         self.assertEqual(tuple(made), (0, 1))
+
+
+class TestSavedDesignsReopen(unittest.TestCase):
+    def test_a_move_to_the_limit_stays_inside_it(self):
+        # -29.803947705066435 + (1000 - -29.803947705066435) rounds to 1000.0000000000001.
+        shapes = (editor_model.Shape("Rectangle", -29.803947705066435, 5),)
+        moved = editor_model.move(shapes, (0,), 5000, 0)
+        self.assertEqual(moved[0].x, editor_model.SHAPE_LIMIT)
+        document = editor_model.project_document(editor_model.Project(200, 200, moved))
+        self.assertEqual(editor_model.project_from_document(json.loads(json.dumps(document))).shapes, moved)
+
+    def test_a_page_no_project_can_hold_is_refused_before_the_old_file_is_replaced(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "design.json"
+            editor_model.save_project(path, editor_model.Project(1000, 200))
+            old = path.read_bytes()
+            with self.assertRaisesRegex(ValueError, "page must be from 1 to 1,000 mm"):
+                editor_model.save_project(path, editor_model.Project(1200, 200))
+            self.assertEqual(path.read_bytes(), old)
+            self.assertEqual(editor_model.load_project(path).width, 1000)
+
+    def test_a_mark_setting_too_large_for_a_float_is_refused(self):
+        registration = editor_model.Registration(10, 20, 0.5, regmarks.THREE)
+        document = editor_model.project_document(editor_model.Project(200, 200, registration=registration))
+        self.assertEqual(editor_model.project_from_document(document).registration, registration)
+        document["registration"]["inset_mm"] = 10 ** 400
+        with self.assertRaisesRegex(ValueError, "Invalid project registration"):
+            editor_model.project_from_document(document)
+
+    def test_a_deeply_nested_project_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "design.json"
+            path.write_text("[" * 200_000)
+            with self.assertRaisesRegex(ValueError, "nested too deeply"):
+                editor_model.load_project(path)

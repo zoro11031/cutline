@@ -49,6 +49,50 @@ def old_hit(shape, point, tolerance):
     return False
 
 
+def old_outline(shape):
+    """The points of a Path shape's cut path."""
+    def place(p):
+        return shape.x + p[0] * shape.width, shape.y + p[1] * shape.height
+
+    anchors = [place(p) for p in shape.points]
+    out = anchors[:1] if shape.handles else anchors
+    for i in range(len(anchors) - (not shape.closed) if shape.handles else 0):
+        j = (i + 1) % len(anchors)
+        a, b, first, second = anchors[i], anchors[j], shape.handles[i], shape.handles[j]
+        c1, c2 = place(first[1]) if first else a, place(second[0]) if second else b
+        if c1 == a and c2 == b:
+            out.append(b)
+            continue
+        steps = max(8, min(64, round((math.dist(a, c1) + math.dist(c1, c2) + math.dist(c2, b)) / 0.4)))
+        out.extend(geometry.cubic_point(a, c1, c2, b, step / steps) for step in range(1, steps + 1))
+    if shape.handles and shape.closed and len(out) > 1 and out[-1] == out[0]:
+        out.pop()
+    orient = shape.orienter()
+    turned = shape.rotation or shape.flip_x or shape.flip_y
+    return tuple(orient(*p) if turned else p for p in out)
+
+
+def old_touched(shape, left, top, right, bottom):
+    def meets(a, b):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        enter, leave = 0.0, 1.0
+        for step, room in ((-dx, a[0] - left), (dx, right - a[0]), (-dy, a[1] - top), (dy, bottom - a[1])):
+            if step == 0:
+                if room < 0:
+                    return False
+            elif step < 0:
+                enter = max(enter, room / step)
+            else:
+                leave = min(leave, room / step)
+            if enter > leave:
+                return False
+        return True
+
+    return any(any(left <= x <= right and top <= y <= bottom for x, y in path.points)
+               or any(meets(a, b) for a, b in toolpath._edges(path.points, path.closed))
+               for path in em._selection_paths(shape))
+
+
 def old_snap_move(shapes, indices, dx, dy, width, height, tolerance, guides=(), hidden=frozenset()):
     selection = old_bounds(shapes[i] for i in indices)
     others = [old_bounds((s,)) for i, s in enumerate(shapes)
@@ -107,6 +151,28 @@ class TestReference(unittest.TestCase):
         same = path_edit.Nodes(((0, 0), (10, 0), (0, 0), (10, 0)), (), True)
         for q in ((5, 3), (5, -3), (5, 0)):
             self.assertEqual(path_edit.nearest_segment(same, q), old_nearest_segment(same, q))
+
+    def test_curves_and_turns(self):
+        rng = random.Random(3)
+        for _ in range(120):
+            count = rng.choice((1, 2, 5, 20, 40))
+            points = tuple((rng.random(), rng.choice((0.0, 1.0, rng.random()))) for _ in range(count))
+            handles = tuple(() if rng.random() < 0.3 else
+                            ((x - rng.random() / 3, y), (x + rng.random() / 3, y + 0.2), True) for x, y in points)
+            shape = em.Shape("Path", rng.uniform(0, 90), rng.uniform(0, 90), rng.uniform(1, 60), rng.uniform(1, 60),
+                             rotation=rng.choice((0, 30, 90)), flip_y=rng.random() < 0.3, closed=rng.random() < 0.6,
+                             points=points, handles=handles if rng.random() < 0.7 else ())
+            box = em.bounds((shape,))  # measured before the paths are built
+            expected = old_outline(shape)
+            self.assertEqual(shape.path().points, expected)
+            self.assertEqual(box, old_bounds((shape,)))
+            moved = em.move((shape,), {0}, 3.7, -1.3)[0]  # reuses the packed input
+            self.assertEqual(moved.path().points, old_outline(moved))
+            for _ in range(20):
+                point = rng.choice(expected + ((rng.uniform(0, 150), rng.uniform(0, 150)),))
+                self.assertEqual(em.hit(shape, point, 0.0), old_hit(shape, point, 0.0))
+                area = (point[0], point[1] - 2, point[0] + 3, point[1])
+                self.assertEqual(em.touched(shape, *area), old_touched(shape, *area))
 
     def test_hit_bounds_snap(self):
         """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 7f68d17; the native rewrite keeps what the base did."""

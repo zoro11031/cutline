@@ -129,6 +129,13 @@ def capture_all():
         scroll.verticalScrollBar().setValue(win.guide_box.mapTo(scroll.widget(), QPoint()).y() - 12)
         _save(app, win, "material-guide.png")
 
+        # Edit > Preferences.
+        win = _window()
+        dialog = win.open_preferences()
+        _save(app, dialog, "preferences.png")
+        dialog.close()
+        win.close()
+
         # 5. Staged Passes: a four-pass cut in three stages.
         win = _window()
         win.tabs.setCurrentIndex(win.tab("Send"))
@@ -175,6 +182,34 @@ def capture_all():
         win.toolpath_bar.color.setCurrentIndex(win.toolpath_bar.color.findData("pass"))
         win.toolpath_bar.position.setValue(690)
         _save(app, win, "tool-path.png")
+
+        # 8. New Document, as it first opens.
+        win = _window()
+        with mock.patch.object(win, "message", side_effect=RuntimeError):
+            win.open_design()
+        dialog = win.design.new_project()
+        _save(app, dialog, "new-design.png")
+
+        # 9. Tile Design: a poster split across Letter sheets.
+        from cutline.qt_design_tiles import TileDialog
+        shapes = (editor_model.Shape("Rounded rectangle", 10, 10, 580, 380, radius=20, fill="#dbe8f4"),
+                  editor_model.Shape("Ellipse", 60, 60, 280, 280, fill="#d98a3d"),
+                  editor_model.Shape("Rectangle", 400, 110, 120, 180, rotation=15, fill="#4a7f55"))
+        dialog = TileDialog(editor_model.Project(600, 400, shapes), win)
+        dialog.show()
+        _save(app, dialog, "tile-design.png")
+        dialog.close()
+
+        # 10. Matrix Copy: a gift tag repeated across a Letter sheet.
+        from cutline import matrix_copy
+        from cutline.qt_matrix_copy import MatrixCopyDialog
+        tag = editor_model.Project(215.9, 279.4, (
+            editor_model.Shape("Rounded rectangle", 10, 10, 45, 70, radius=6),
+            editor_model.Shape("Ellipse", 29.5, 16, 6, 6))).artwork(editor_model.ALL_ACTIONS)
+        dialog = MatrixCopyDialog(tag, (215.9, 279.4), win, options=matrix_copy.Options(fill=True))
+        dialog.show()
+        _save(app, dialog, "matrix-copy.png")
+        dialog.close()
 
 
 if __name__ == "__main__":

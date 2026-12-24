@@ -11,38 +11,40 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSignalBlocker, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal, QTimer
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QImage, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen,
-                           QPixmap, QPolygonF, QTransform)
-from PySide6.QtWidgets import (QPushButton, QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+                           QPixmap, QPolygonF, QSyntaxHighlighter, QTextCharFormat, QTransform)
+from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QSizePolicy, QSpinBox, QSplitter,
-                               QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget)
+                               QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
 from . import (appearance, canvas_hud, config, design_text, design_tools, editor_model as model, geometry, graphtec, importer, new_document, path_edit,
                perforation, pixscan, presets, regmarks,
                transforms,
-               sticker_assets,
-               sticker_print, sticker_trace, twomf)
+               sources, sticker_assets,
+               sticker_print, sticker_trace, text_runs, twomf)
 from .desktop_help import CONTROL_HELP, DESIGN_HELP, LAYER_HELP
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, NOTICE_LINES, OBJECT_ICONS, PREVIEW_COLOR,
-                           IMAGE_EFFECTS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TURN_RIGHT, WORKSPACE_KEYS, WORKSPACE_TOOLS, contextual_hint,
+                           UNSENT_OUTLINE_COLOR, IMAGE_EFFECTS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TURN_RIGHT, WORKSPACE_KEYS, WORKSPACE_TOOLS, contextual_hint,
                            grid_lines, guide_at, place_guide, radius_at, radius_handle, rotation_handle, ruler_scale,
                            scale_from_corner, segment_measurement, status_line, stretch_factor)
 from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
                         draw_path, pen, rect)
-from . import qt_regmarks, qt_stencilcraft
-from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, NoticeText, OriginGrid, StatusLine, Tasks,
+from . import open_designs, qt_regmarks, qt_rhinestone, qt_stencilcraft, sketch, stipple
+from . import warp
+from .open_designs import Document, OpenDesigns, document_field
+from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, NoticeText, OriginGrid, Section, StatusLine, Tasks,
                           ToggleSwitch, ToolStrip, UI_TOKENS, accent_color, align_form_labels, bar, button, design_divider, design_icon,
                           footer_bar_widget, icon_outline, paint_icon, rail_scroll, ribbon_button, set_choices, styled_label,
                           workspace_header, workspace_layout)
 
 FILL_KINDS = {"color": "Color", "gradient": "Gradient", "pattern": "Pattern"}
 DESIGN_FILTER = ("Designs (*.scc-template *.2mf *.2MF);;"
-                 "Artwork (*.svg *.SVG *.dxf *.DXF *.studio3 *.STUDIO3 *.pdf *.PDF *.ai *.AI *.eps *.EPS "
-                 "*.stencilcraft *.STENCILCRAFT)")
+                 "Artwork (*.svg *.SVG *.dxf *.DXF *.gsd *.GSD *.studio3 *.STUDIO3 *.pdf *.PDF *.ai *.AI *.eps *.EPS "
+                 f"*.stencilcraft *.STENCILCRAFT {' '.join(sources.EMBROIDERY_PATTERNS)})")
 ACTION_LABELS = {"Cut": "Cut", "Score": "Score", "None": "None (not cut)"}
 # One clipboard for every Design document, so an outline traced on one page
 # can be pasted into a new one, as in Studio's template workflow.
-_clipboard = ()
+_clipboard = open_designs.Clipboard()
 
 OBJECT_META_ROLE = Qt.ItemDataRole.UserRole + 1
 OBJECT_RENAME_ROLE = Qt.ItemDataRole.UserRole + 2
@@ -317,6 +319,12 @@ class CommandStrip(QFrame):
         # selection only stacks the strip, pushing every panel down, when even that cannot fit.
         return self.document.sizeHint().width() + self.options.minimumSizeHint().width() <= width
 
+    def settle(self):
+        """Update the options' size hints now. Qt does it a level at a time as events arrive, and until it is
+        done a control hidden a moment ago still takes room, so the strip could stack for a moment."""
+        for layout in reversed(self.options.findChildren(QLayout)):   # inner layouts first
+            layout.activate()
+
     def heightForWidth(self, width):
         first, second = self.document.sizeHint(), self.options.sizeHint()
         if self.side_by_side(width):
@@ -428,24 +436,91 @@ class TextBox(QPlainTextEdit):
     dashed frame. Escape or a click elsewhere finishes it."""
 
     finished = Signal()
+    style_key = Signal(str)
 
-    def __init__(self, parent):
+    def __init__(self, parent, style_controls=()):
         super().__init__(parent)
+        self.style_controls = style_controls
+        self.highlighter = TextStyles(self.document())
         self.setAccessibleName("Text")
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setStyleSheet("QPlainTextEdit { background: rgba(255, 255, 255, 232); color: #1b1f26; "
                            "border: 1px dashed #2e9b4f; border-radius: 2px; }")
 
+    @staticmethod
+    def style_for(event):
+        """The style Ctrl+B, Ctrl+I or Ctrl+U stands for, or None."""
+        return next((name for sequence, name in ((QKeySequence.StandardKey.Bold, "bold"),
+                                                 (QKeySequence.StandardKey.Italic, "italic"),
+                                                 (QKeySequence.StandardKey.Underline, "underline"))
+                     if event.matches(sequence)), None)
+
+    def event(self, event):
+        if event.type() == QEvent.Type.ShortcutOverride and self.style_for(event):
+            event.accept()  # while typing, Ctrl+I is Italic and not Import
+            return True
+        return super().event(event)
+
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
             self.finished.emit()
-            return
-        super().keyPressEvent(event)
+        elif name := self.style_for(event):
+            self.style_key.emit(name)
+        else:
+            super().keyPressEvent(event)
 
     def focusOutEvent(self, event):
         super().focusOutEvent(event)
-        self.finished.emit()
+        if not self.keeps_open(QApplication.focusWidget()):
+            self.finished.emit()
+
+    def keeps_open(self, widget):
+        """Whether `widget` sets the style of the text, so that the box and its selected letters stay."""
+        while widget is not None and widget not in self.style_controls:
+            widget = widget.parentWidget()
+        return widget is not None
+
+    def letters(self):
+        """The selected letters as (start, end), or None. Qt counts in UTF-16 units."""
+        cursor, text = self.textCursor(), self.toPlainText()
+        if not cursor.hasSelection():
+            return None
+        return tuple(from_utf16(text, at) for at in (cursor.selectionStart(), cursor.selectionEnd()))
+
+    def caret(self):
+        return from_utf16(self.toPlainText(), self.textCursor().position())
+
+    def show_styles(self, spec):
+        """Draw each letter in its style, without touching the text or its undo history."""
+        with QSignalBlocker(self):
+            self.highlighter.spec = spec
+            self.highlighter.rehighlight()
+
+
+class TextStyles(QSyntaxHighlighter):
+    """The font, bold, italic and underline of each letter in the text box."""
+
+    spec = None
+
+    def highlightBlock(self, text):
+        if self.spec is None:
+            return
+        value, block = self.spec.value, self.currentBlock().position()
+        for start, end, (family, _, bold, italic, underline) in text_runs.sections(self.spec):
+            first, last = (len(value[:at].encode("utf-16-le")) // 2 - block for at in (start, end))
+            first, last = max(first, 0), min(last, len(text.encode("utf-16-le")) // 2)
+            if first < last:
+                shown = QTextCharFormat()
+                shown.setFontFamilies([family])
+                shown.setFontWeight(QFont.Weight.Bold if bold else QFont.Weight.Normal)
+                shown.setFontItalic(italic)
+                shown.setFontUnderline(underline)
+                self.setFormat(first, last - first, shown)
+
+
+def from_utf16(text, position):
+    return len(text.encode("utf-16-le")[:2 * position].decode("utf-16-le", "ignore"))
 
 
 @lru_cache(maxsize=8)
@@ -893,6 +968,7 @@ class Canvas(SheetView):
             extra_left = target.width() * (band / avail_w)
             extra_top = target.height() * (band / avail_h)
             target = target.adjusted(-extra_left, -extra_top, 0, 0)
+        self.setSceneRect(self.scroll_bounds())     # look_at may have widened it
         self.fitInView(target, Qt.AspectRatioMode.KeepAspectRatio)
         scale = self.transform().m11()
         if mark_fitted:
@@ -906,10 +982,24 @@ class Canvas(SheetView):
         if not self.page_bounds.isEmpty():
             self._fit_target(self.page_bounds, mark_fitted=True)
 
+    def look_at(self, point):
+        """Center the view on a point, scrolling past the sheet's edge where that takes it."""
+        view = self.mapToScene(self.viewport().rect()).boundingRect()
+        view.moveCenter(point)
+        room = 2 / self.transform().m11()       # two pixels to scroll in, for the last step below
+        self.setSceneRect(self.scroll_bounds().united(view.adjusted(-room, -room, room, room)))
+        self.centerOn(point)
+        # centerOn drops the fraction of a pixel, which added up over design tab switches.
+        off = self.viewportTransform().map(point) - QRectF(self.viewport().rect()).center()
+        self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() + round(off.x()))
+        self.verticalScrollBar().setValue(self.verticalScrollBar().value() + round(off.y()))
+
     def center_page(self):
-        """Keep the zoom; bring the page to the middle of the view."""
+        """Keep the zoom; bring the page to the middle of the area beside the rulers."""
         project = self.design.project
-        self.centerOn(QRectF(0, 0, project.width, project.height).center())
+        band = self.RULER_BAND if self.design.rulers.isChecked() else 0
+        offset = band / 2 / self.transform().m11()
+        self.look_at(QPointF(project.width / 2 - offset, project.height / 2 - offset))
         self.fitted = False
 
     def fit_rect(self, target):
@@ -1038,6 +1128,18 @@ class Canvas(SheetView):
                      else shape.stroke or {1: "#b2323a", 2: "#244b9a"}.get(shape.holder, "#313945"))
             fill = fill_brush(shape) if shape.closed and (shape.fill or shape.pattern) else Qt.BrushStyle.NoBrush
             line = pen(color, shape.line_width_mm, dashed=shape.action == "Score")
+            if shape.sketch:
+                try:
+                    sketched = model.sketch_lines(shape, wait=self.edit is None)
+                except ValueError:      # too dense: Send says so
+                    sketched = ()
+                if fill != Qt.BrushStyle.NoBrush:
+                    draw_contours(scene, shape.paths(), QPen(Qt.PenStyle.NoPen), fill)
+                    fill = Qt.BrushStyle.NoBrush
+                draw_contours(scene, sketched or (), line)
+                if not model.outline_cut(shape) and not selected:
+                    draw_contours(scene, shape.paths(), pen(UNSENT_OUTLINE_COLOR, dashed=True))
+                    continue
             if perforation.pattern(shape.line_style):
                 # Draw the dashes that are cut, not a screen dash pattern.
                 if fill != Qt.BrushStyle.NoBrush:
@@ -1851,17 +1953,25 @@ class Canvas(SheetView):
 
 
 class Design(QWidget):
+    # What belongs to the design in the open tab, not to the window.
+    history = document_field("history")
+    saved = document_field("saved")
+    path = document_field("path")
+    source = document_field("source")
+    collapsed_groups = document_field("collapsed_groups")
+    collapsed_layers = document_field("collapsed_layers")
+    current_layer = document_field("current_layer")
+    last_marks = document_field("last_marks")
+
     def __init__(self, project, device, open_send, review):
         super().__init__()
-        self.history = model.History(project)
+        self.designs = OpenDesigns(Document(project))
+        self.on_tab_chosen = None   # set by the window: the person went to another open design
         # Align To and the reference point (the Transform panel grid) are session-only state.
         self.align_to = model.ALIGN_TO[0]
         self.align_to_actions = []
         self.center_on_page_actions = []
         self.reference = model.CENTER_REFERENCE
-        self.saved = project
-        self.path = None
-        self.source = None
         self.refreshing_effects = False  # true while the Image Effects fields follow the selection
         self._effect_drag = None         # during an Image Effects drag: (the design it last made, the selection)
         self.device = device
@@ -1873,11 +1983,7 @@ class Design(QWidget):
         self._user_sidebar_width = self._ui_state["sidebar_width_user"]
         self._user_split = self._ui_state["sidebar_split_user"]
         self._saved_split_ratio = self._ui_state["properties_ratio"]
-        self.collapsed_groups = set()
-        self.collapsed_layers = set()
         self.on_review = review
-        self.last_marks = project.registration or model.Registration.from_marks(
-            regmarks.marks(project.width, project.height))
         self.setWindowTitle("Design")
         self.setObjectName("workspace")
 
@@ -1905,9 +2011,10 @@ class Design(QWidget):
         self.document_title.center_on = header
         body.addWidget(header)
         new = self.command("New", self.new_project, QKeySequence.StandardKey.New)
-        open_file = self.command("Open…", self.open_document, QKeySequence.StandardKey.Open)
+        open_file = self.command("Open…", self.open_from_menu, QKeySequence.StandardKey.Open)
         self.save_action = self.command("Save", self.save, QKeySequence.StandardKey.Save, tip="Save (Ctrl+S)")
         save_as = self.command("Save As…", lambda: self.save(as_new=True), QKeySequence.StandardKey.SaveAs)
+        close_tab = self.command("Close Design", self.close_design, "Ctrl+W")
         import_art = self.command("Import…", self.import_art, "Ctrl+Shift+O", tip="Import… (Ctrl+Shift+O)")
         self.undo_action = self.command("Undo", self.undo, QKeySequence.StandardKey.Undo, tip="Undo (Ctrl+Z)")
         self.redo_action = self.command("Redo", self.redo, "Ctrl+Shift+Z")
@@ -1941,6 +2048,7 @@ class Design(QWidget):
         panes.setHandleWidth(3)
         workspace.addWidget(panes, 1)
         self.export_tasks = Tasks(self)
+        self.tile_options = None   # what Tile Design last saved with
         self.exporting_stickers = False
         # Set by the window: loads a finished Print & Cut export into Send.
         self.on_exported = None
@@ -1963,7 +2071,8 @@ class Design(QWidget):
         panes.setStretchFactor(0, 1)
         panes.setStretchFactor(1, 0)
         panes.setSizes([900, self._saved_sidebar_width])
-        self.panel_rail = self.dock.build_panel_rail(design_tools.PANEL_ICONS, design_tools.PANEL_ORDER)
+        self.panel_rail = rail_scroll(self.dock.build_panel_rail(design_tools.PANEL_ICONS, design_tools.PANEL_ORDER),
+                                      UI_TOKENS["panel_rail_width"])
         workspace.addWidget(self.panel_rail)
         body.addLayout(workspace, 1)
 
@@ -1971,7 +2080,7 @@ class Design(QWidget):
         self.sidebar.splitter.splitterMoved.connect(self._on_sidebar_split)
         self.dock.sidebar_toggled.connect(self.set_sidebar_visible)
         self.dock.changed.connect(self._on_panel_changed)
-        self.build_design_menus((new, open_file, self.save_action, save_as, import_art))
+        self.build_design_menus((new, open_file, self.save_action, save_as, import_art, close_tab))
 
         footer_bar, footer_body = footer_bar_widget(self)
         footer_column = QVBoxLayout()
@@ -2073,6 +2182,16 @@ class Design(QWidget):
         max_top = max(180, total - min_objects)
         top = max(120, min(wanted, max_top))
         self.sidebar.splitter.setSizes([top, max(120, total - top)])
+
+    def _fit_sidebar_to(self, section):
+        """A folded section gives its height to Layers. The panel reports its
+        new height only once every layout around the section has settled."""
+        widget = section
+        while widget is not self.dock:
+            if widget.layout() is not None:
+                widget.layout().activate()
+            widget = widget.parentWidget()
+        self._apply_default_sidebar_split()
 
     def _apply_sidebar_width(self):
         if not hasattr(self, "panes") or not self.sidebar.isVisible():
@@ -2214,7 +2333,10 @@ class Design(QWidget):
         if not hasattr(self, "tool_hint") or not hasattr(self, "status"):
             return
         point_edit = WORKSPACE_TOOLS[self.tool.currentIndex()].name == "Point Edit"
-        compact = self.width() > 0 and self.width() < 1040 and not point_edit
+        narrow = 0 < self.width() < 1040
+        compact = narrow and not point_edit
+        self.zoom.slider.setVisible(not narrow)
+        self.zoom.center_button.setVisible(not narrow)
         self.tool_hint.setVisible(not compact)
         align = Qt.AlignmentFlag.AlignLeft if compact else Qt.AlignmentFlag.AlignRight
         self.status.setAlignment(align | Qt.AlignmentFlag.AlignVCenter)
@@ -2617,6 +2739,7 @@ class Design(QWidget):
                 self.context_lock_ratio.setEnabled(self.lock_ratio.isEnabled())
                 self.context_lock_ratio.setChecked(self.lock_ratio.isChecked())
         self.context_text.setVisible(tool == "Type")
+        self.commands.settle()
         if tool != "Type":
             return
         with QSignalBlocker(self.context_font), QSignalBlocker(self.context_text_size), QSignalBlocker(
@@ -2634,6 +2757,21 @@ class Design(QWidget):
         layout = QVBoxLayout(frame)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        self.design_tabs = QTabBar()
+        self.design_tabs.setObjectName("designTabs")
+        self.design_tabs.setAccessibleName("Open designs")
+        self.design_tabs.setExpanding(False)
+        self.design_tabs.setDrawBase(False)
+        self.design_tabs.setMovable(True)
+        self.design_tabs.setTabsClosable(True)
+        self.design_tabs.setUsesScrollButtons(True)
+        self.design_tabs.setElideMode(Qt.TextElideMode.ElideMiddle)
+        self.design_tabs.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.design_tabs.currentChanged.connect(self._tab_clicked)
+        self.design_tabs.tabCloseRequested.connect(lambda at: self.close_design(self.designs.documents[at]))
+        self.design_tabs.tabMoved.connect(self.designs.move)
+        self.design_tabs.hide()   # one design needs no tabs: its name is in the header
+        layout.addWidget(self.design_tabs)
         self.notice_bar = QFrame()
         self.notice_bar.setObjectName("designNotice")
         notice = QHBoxLayout(self.notice_bar)
@@ -2665,7 +2803,7 @@ class Design(QWidget):
         widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.canvas_area.layout().addWidget(widget, 0, 0)
 
-    def show_design(self):
+    def leave_send(self):
         """Leave the Send tab for the design, if Send is on view."""
         self.dock.show_send(False)
         if not self.dock.sending():
@@ -2681,6 +2819,10 @@ class Design(QWidget):
             self.addAction(action)
         action.triggered.connect(lambda checked=False: callback())
         return action
+
+    @property
+    def document(self):
+        return self.designs.active
 
     @property
     def project(self):
@@ -2714,6 +2856,8 @@ class Design(QWidget):
         ("replicate", "Replicate", "replicate_panel", None),
         ("modify", "Path Operations", "modify_panel", "Paths"),
         ("offset", "Offset", "offset_panel", None),
+        ("warp", "Warp", "warp_panel", None),
+        ("rhinestone", "Rhinestones", "rhinestone_panel", None),
         ("trace", "Trace", "trace_panel", None),
         ("nesting", "Nest", "nesting_panel", None),
     )
@@ -2729,11 +2873,13 @@ class Design(QWidget):
             panel = dock.add(key, title, tab=tab, label=label)
             getattr(self, build)(panel)
             align_form_labels(panel)
+            panel.end_section()
             if tab:
-                panel.end_section()
                 panel.layout_.addStretch(1)
         dock.set_layers(self.objects_pane())
         dock.finish()
+        for section in dock.findChildren(Section):
+            section.header.toggled.connect(lambda _open, section=section: self._fit_sidebar_to(section))
         dock.changed.connect(self.canvas.redraw)
         dock.changed.connect(self.refresh_context_options)
         return dock
@@ -2810,7 +2956,8 @@ class Design(QWidget):
         panel.layout_.addWidget(self.font_list)
 
         self.text_style_buttons = {}
-        for key, label, tip in (("bold", "B", "Bold"), ("italic", "I", "Italic")):
+        for key, label, tip in (("bold", "B", "Bold"), ("italic", "I", "Italic"),
+                                ("underline", "U", "Underline")):
             widget = self.dock_button(label, self.apply_text_style)
             widget.setCheckable(True)
             widget.setAccessibleName(tip)
@@ -2828,6 +2975,11 @@ class Design(QWidget):
         self.line_spacing = form.number("Line spacing (%)", 100, 10, 500, 5, 0, self.apply_text_style)
         self.wrap_width = form.number("Box width (mm)", 0, 0, 1000, 5, 1, self.apply_text_style)
         self.wrap_width.setSpecialValueText("No wrap")
+        # Using one of these keeps the text box open, with the letters selected in it.
+        self.text_style_controls = (self.font_search, self.font_list, *self.text_style_buttons.values(),
+                                    self.text_align, self.text_size, self.char_spacing, self.line_spacing,
+                                    self.wrap_width)
+        QApplication.instance().focusChanged.connect(self.leave_text_controls)
 
         path = panel.form("Text to path")
         self.path_offset = path.number("Offset (mm)", 0, -100, 100, 0.5, 2, self.apply_text_style)
@@ -2837,6 +2989,7 @@ class Design(QWidget):
         self.text_to_path_button.setToolTip("Select text and target line.")
         self.release_path_button = self.dock_button("Release Path", self.release_text_path)
         panel.row(self.text_to_path_button, self.release_path_button)
+        panel.end_section()
         self.text_button = self.dock_button("Edit Text", lambda: self.begin_text(index=self.selection()[0]))
         panel.row(self.text_button)
         self.text_box = None
@@ -2857,9 +3010,11 @@ class Design(QWidget):
             bold=self.text_style_buttons["bold"].isChecked(), italic=self.text_style_buttons["italic"].isChecked(),
             align=self.text_align.currentData(), char_spacing=self.char_spacing.value(),
             line_spacing=self.line_spacing.value(), wrap_mm=self.wrap_width.value(),
-            path=base.path if base else (), path_offset=self.path_offset.value(), path_start=self.path_start.value())
+            path=base.path if base else (), path_offset=self.path_offset.value(), path_start=self.path_start.value(),
+            underline=self.text_style_buttons["underline"].isChecked())
 
-    def show_text_settings(self, spec):
+    def show_text_settings(self, spec, span=None):
+        spec = text_runs.shown(spec, span)
         prev, self.loading = self.loading, True
         matches = self.font_list.findItems(spec.family, Qt.MatchFlag.MatchExactly)
         if matches:
@@ -2867,6 +3022,7 @@ class Design(QWidget):
         self.text_size.setValue(spec.size_mm * self.POINTS_PER_MM)
         self.text_style_buttons["bold"].setChecked(spec.bold)
         self.text_style_buttons["italic"].setChecked(spec.italic)
+        self.text_style_buttons["underline"].setChecked(spec.underline)
         self.text_align.setCurrentIndex(self.text_align.findData(spec.align))
         self.char_spacing.setValue(spec.char_spacing)
         self.line_spacing.setValue(spec.line_spacing)
@@ -2880,16 +3036,21 @@ class Design(QWidget):
         if self.loading:
             return
         if self.text_box is not None:
-            self.preview_text()
+            self.preview_text(restyle=True)
+            if QApplication.focusWidget() in self.text_style_buttons.values():
+                self.text_box.setFocus()
             return
         selection = self.selection()
         if len(selection) != 1 or not self.project.shapes[selection[0]].text:
             return
         index = selection[0]
         old = self.project.shapes[index]
+        if self.refuse_locked(selection):
+            self.show_text_settings(old.text)
+            return
         try:
-            updated = design_text.shape(replace(self.text_settings(old.text.value, old.text), value=old.text.value),
-                                        old.x, old.y, old)
+            wanted = self.text_settings(old.text.value, old.text)
+            updated = design_text.shape(text_runs.restyled(old.text, wanted), old.x, old.y, old)
         except ValueError as error:
             self.message(str(error))
             return
@@ -2907,25 +3068,46 @@ class Design(QWidget):
             at = (original.x, original.y)
         if at is None:
             at = (self.project.width / 3, self.project.height / 3)
-        self.text_session = {"index": index, "at": at, "base": shapes}
-        box = TextBox(self.canvas.viewport())
+        spec = original.text if original is not None and original.text else self.text_settings("")
+        self.text_session = {"index": index, "at": at, "base": shapes, "spec": spec}
+        box = TextBox(self.canvas.viewport(), self.text_style_controls)
         corner = self.canvas.mapFromScene(QPointF(*at))
         box.move(corner.x(), corner.y() - 4)
         box.resize(260, 64)
         box.setPlainText(original.text.value if original is not None and original.text else "")
         box.textChanged.connect(self.preview_text)
         box.finished.connect(self.finish_text)
+        box.selectionChanged.connect(self.show_letter_style)
+        box.style_key.connect(lambda name: self.text_style_buttons[name].click())
         self.text_box = box
         box.show()
         box.setFocus()
         box.moveCursor(box.textCursor().MoveOperation.End)
+        box.show_styles(spec)
         self.dock.open("text")
 
-    def preview_text(self):
+    def leave_text_controls(self, _old, new):
+        """Focus going from the text style controls to anything but the text box finishes the text."""
+        box = self.text_box
+        if box is not None and new is not None and new is not box and not box.keeps_open(new):
+            self.finish_text()
+
+    def show_letter_style(self):
+        if self.text_session is not None and self.text_box is not None:
+            spec = self.text_session["spec"]
+            if spec.value == self.text_box.toPlainText():
+                self.show_text_settings(spec, self.text_box.letters())
+
+    def preview_text(self, restyle=False):
         session = self.text_session
         if session is None or self.text_box is None:
             return
         value = self.text_box.toPlainText()
+        spec = text_runs.retyped(session["spec"], value, self.text_box.caret())
+        if restyle:
+            spec = text_runs.restyled(spec, self.text_settings(value, spec), self.text_box.letters())
+        session["spec"] = spec
+        self.text_box.show_styles(spec)
         base, index = session["base"], session["index"]
         if not value.strip():
             self.canvas.draft = base[:index] + base[index + 1:] if index is not None else base
@@ -2933,7 +3115,6 @@ class Design(QWidget):
             return
         original = base[index] if index is not None else None
         try:
-            spec = self.text_settings(value, original.text if original is not None else None)
             shape = design_text.shape(spec, *session["at"], original)
         except ValueError as error:
             self.message(str(error))
@@ -2943,14 +3124,20 @@ class Design(QWidget):
         self.canvas.draft = base[:index] + (shape,) + base[index + 1:] if index is not None else base + (shape,)
         self.canvas.redraw()
 
-    def finish_text(self):
-        box, session = self.text_box, self.text_session
-        if box is None or session is None:
-            return
-        self.text_box = self.text_session = None
+    def close_text_box(self):
+        """Take the text box off the page. Returns the shapes it was showing, not committed."""
+        box, self.text_box, self.text_session = self.text_box, None, None
+        box.finished.disconnect(self.finish_text)   # it loses focus later, maybe to the next box, which stays open
         box.hide()
         box.deleteLater()
         shapes, self.canvas.draft = self.canvas.draft, None
+        return shapes
+
+    def finish_text(self):
+        session = self.text_session
+        if self.text_box is None or session is None:
+            return
+        shapes = self.close_text_box()
         if shapes is None or shapes == session["base"]:
             self.refresh(self.selection())
             return
@@ -2962,6 +3149,8 @@ class Design(QWidget):
         self.commit_shapes(shapes, selection)
 
     def text_to_path(self):
+        if self.refuse_locked(self.selection()):
+            return
         try:
             shapes, selected = design_text.set_on_path(self.project.shapes, self.selection(),
                                                        self.path_offset.value(), self.path_start.value())
@@ -2972,6 +3161,8 @@ class Design(QWidget):
         self.message(design_text.PATH_NOTICE)
 
     def release_text_path(self):
+        if self.refuse_locked(self.selection()):
+            return
         try:
             shapes, selected = design_text.release_path(self.project.shapes, self.selection())
         except ValueError as error:
@@ -3013,6 +3204,21 @@ class Design(QWidget):
         fill.addRow(self.pattern_button)
         self.pattern_width = fill.number("Tile width (mm)", 20, 1, 500, 1, 1, self.change_pattern_width)
         # One tick box; its settings appear only while it is on.
+        sketched = panel.form()
+        self.sketch_form = sketched
+        self.sketch_check = sketched.check("Sketch fill", changed=self.change_sketch)
+        self.sketch_check.setToolTip(DESIGN_HELP["sketch_fill"])
+        self.sketch_pattern = sketched.choice("Pattern", sketch.PATTERNS, changed=self.change_sketch)
+        self.sketch_spacing = sketched.number("Line spacing (mm)", sketch.DEFAULT[0], *sketch.SPACING_MM, 0.5, 2,
+                                              self.change_sketch)
+        self.sketch_angle = sketched.number("Line angle (°)", sketch.DEFAULT[1], -360, 360, 15, 0, self.change_sketch)
+        self.stipple_density = sketched.number("Dots per cm²", stipple.DEFAULT[1], *stipple.DENSITY, 5, 0,
+                                               self.change_sketch)
+        self.stipple_size = sketched.number("Dot size (mm)", stipple.DEFAULT[2], *stipple.SIZE_MM, 0.1, 2,
+                                            self.change_sketch)
+        self.sketch_outline = sketched.check("Include outline", True, changed=self.change_sketch)
+        self.sketch_outline.setToolTip(DESIGN_HELP["sketch_outline"])
+        panel.end_section()
         shadow = panel.form()
         self.shadow_form = shadow
         self.shadow_check = shadow.check("Shadow", changed=self.change_shadow)
@@ -3072,6 +3278,24 @@ class Design(QWidget):
         self.commit_shapes(tuple(replace(shape, pattern=(shape.pattern[0], round(self.pattern_width.value(), 1)))
                                  if index in selection and shape.pattern else shape
                                  for index, shape in enumerate(self.project.shapes)), selection)
+
+    def change_sketch(self):
+        if self.loading:
+            return
+        selection = self.selection()
+        if not selection or self.refuse_locked(selection):
+            self.refresh_selection()
+            return
+        value = sketch.make(self.sketch_pattern.currentData(), self.sketch_spacing.value(), self.sketch_angle.value(),
+                            self.stipple_density.value(), self.stipple_size.value(),
+                            self.sketch_outline.isChecked()) if self.sketch_check.isChecked() else ()
+        try:
+            shapes = model.set_sketch(self.project.shapes, selection, value)
+        except ValueError as error:
+            self.refresh_selection()
+            self.message(str(error), level="warning")
+            return
+        self.commit_shapes(shapes, selection)
 
     def change_shadow(self):
         if self.loading:
@@ -3187,6 +3411,7 @@ class Design(QWidget):
         lock_layout.addWidget(lock_label, 1)
         lock_layout.addWidget(self.lock_ratio)
         panel.layout_.addWidget(lock_row)
+        panel.end_section()
 
         # Two-column block: Rotation + Rotate/Flip actions on left, Reference point on right
         rot_ref = QWidget()
@@ -3441,6 +3666,25 @@ class Design(QWidget):
         panel.row(self.offset_button, self.internal_offset_button)
         self.offset_preview = self.preview_check(panel, (self.offset_distance, self.offset_join))
 
+    def rhinestone_panel(self, panel):
+        qt_rhinestone.build(self, panel)
+
+    def warp_panel(self, panel):
+        hint = styled_label(design_tools.WARP_HINT, role="caption")
+        hint.setWordWrap(True)
+        panel.layout_.addWidget(hint)
+        form = panel.form()
+        self.warp_style = form.choice("Style", warp.STYLES)
+        self.warp_amount = form.number("Amount (%)", warp.DEFAULT_AMOUNT, -100, 100, 5, 0, slider=True)
+        self.warp_button = self.dock_button("Apply Warp", self.warp_from_panel)
+        panel.row(self.warp_button)
+        self.warp_preview = self.preview_check(panel, (self.warp_style, self.warp_amount))
+
+    def warp_from_panel(self):
+        function, args, kwargs = self.operation_call("warp")
+        self.hold_preview()
+        self.apply_transform(function, *args, **kwargs)
+
     @staticmethod
     def hidden_until_image(panel, hint):
         """Until an image is selected a panel is one line: the controls
@@ -3605,6 +3849,10 @@ class Design(QWidget):
         the canvas preview both run it, so the preview shows the result."""
         if key == "offset":
             return model.offset_copies, (self.offset_distance.value(), self.offset_join.currentData()), {}
+        if key == "warp":
+            return warp.warp_selection, (self.warp_style.currentData(), self.warp_amount.value()), {}
+        if key == "rhinestone":
+            return qt_rhinestone.call(self)
         if key == "nesting":
             return transforms.nest_selection, (self.nest_area.currentData(), self.cut_area()), {
                 "padding": self.nest_padding.value(), "rotations": self.nest_rotations.currentData()}
@@ -3632,9 +3880,10 @@ class Design(QWidget):
         return self.canvas.last_selected if self.canvas.last_selected in selection else selection[-1]
 
     def preview_state(self):
-        """What the active Offset, Replicate or Nest panel would run now, or None."""
+        """What the active Offset, Warp, Replicate or Nest panel would run now, or None."""
         key = self.dock.active_tool_panel()
-        check = {"offset": "offset_preview", "replicate": "replicate_preview", "nesting": "nest_preview"}.get(key)
+        check = {"offset": "offset_preview", "warp": "warp_preview", "replicate": "replicate_preview",
+                 "nesting": "nest_preview", "rhinestone": "stone_preview"}.get(key)
         selection = tuple(self.selection())
         if not (check and getattr(self, check).isChecked() and selection):
             return None
@@ -3647,7 +3896,7 @@ class Design(QWidget):
         self._preview_armed = self.project.shapes
 
     def preview(self):
-        """The shapes the open Offset, Replicate or Nest window would add or
+        """The shapes the open Offset, Warp, Replicate or Nest window would add or
         move, drawn dashed on the canvas. Never part of the project."""
         state = self.preview_state()
         if state is None:
@@ -4042,7 +4291,7 @@ class Design(QWidget):
                     self.addAction(action)
             return action
 
-        new, open_file, save, save_as, import_art = file_actions
+        new, open_file, save, save_as, import_art, close_tab = file_actions
 
         def keyed(action, *keys):
             """Give an action its keys, live while the focus is anywhere in Design."""
@@ -4072,7 +4321,10 @@ class Design(QWidget):
         command(files, "Page Setup…", self.open_page_setup, "Ctrl+F1")
         files.addSeparator()
         self.export_action = command(files, "Export Print && Cut…", self.export_stickers)
+        command(files, "Tile Design…", self.open_tiles)
         command(files, "Export Studio3 File…", self.export_studio3)
+        files.addSeparator()
+        files.addAction(close_tab)
 
         self.edit_menu = edit = self.menu_bar.addMenu("&Edit")
         edit.addActions((self.undo_action, self.redo_action))
@@ -4157,12 +4409,19 @@ class Design(QWidget):
 
         effect = self.menu_bar.addMenu("Effec&t")
         command(effect, "Offset…", lambda: self.dock.open("offset"))
+        command(effect, "Warp…", lambda: self.dock.open("warp"))
+        command(effect, "Rhinestones…", lambda: self.dock.open("rhinestone"))
         effect.addSeparator()
         command(effect, "Trace…", lambda: self.dock.open("trace"))
         self.trace_action = command(effect, "Trace and Bleed…", self.trace_sticker)
         command(effect, "Image Effects", lambda: self.dock.open("effects"))
 
         self.view_menu = view = self.menu_bar.addMenu("&View")
+        self.next_tab_action = keyed(self.command("Next Design", lambda: self.step_tab(1)), "Ctrl+Tab", "Ctrl+PgDown")
+        self.previous_tab_action = keyed(self.command("Previous Design", lambda: self.step_tab(-1)),
+                                         "Ctrl+Shift+Tab", "Ctrl+PgUp")
+        view.addActions((self.next_tab_action, self.previous_tab_action))
+        view.addSeparator()
         zoom = view.addMenu("Zoom")
         for label, callback, keys in (("Zoom In", lambda: self.canvas.zoom_by(1.25), ("Ctrl+=", "Ctrl++")),
                                       ("Zoom Out", lambda: self.canvas.zoom_by(0.8), ("Ctrl+-",)),
@@ -4201,7 +4460,7 @@ class Design(QWidget):
         # Silhouette Studio's keys: Ctrl+Alt+D shows Design, Ctrl+F2 (or Ctrl+L) Send.
         window.addAction(self.command("Show or Hide Panels", self.toggle_panels, "F9"))
         window.addSeparator()
-        window.addAction(keyed(self.command("Design", self.show_design), "Ctrl+Alt+D"))
+        window.addAction(keyed(self.command("Design", self.leave_send), "Ctrl+Alt+D"))
         window.addAction(keyed(self.command("Send", lambda: self.open_send()), "Ctrl+F2", "Ctrl+L"))
 
     def show_document(self):
@@ -4453,7 +4712,7 @@ class Design(QWidget):
         except studio3_export.ExportError as error:
             self.message(str(error), level="warning")
             return
-        stem = self.path.stem if getattr(self, "path", None) else (self.source or "design").rsplit(".", 1)[0]
+        stem = self.path.stem if getattr(self, "path", None) else self.source_stem()
         name, _ = QFileDialog.getSaveFileName(self, "Export Studio3 File", str(config.save_folder() / f"{stem}.studio3"),
                                               "Silhouette Studio files (*.studio3)")
         if not name:
@@ -4486,6 +4745,16 @@ class Design(QWidget):
             self.message(str(error))
             return
         project, cutter = self.project, self.device.name
+
+        def message(path, opened):
+            return (f"Saved {path.name} and opened in Send. Print at 100% scale before cutting." if opened
+                    else f"Saved {path.name}. Open it in Send → Printed Sheet.")
+
+        self.run_print_export(project, lambda: sticker_print.export(target, project, cutter=cutter), message)
+
+    def run_print_export(self, project, write, message):
+        """Write a Print & Cut file in the background, open it in Send, and show message(path, opened)."""
+        document = self.document   # another design may be open by the time the file is written
         self.exporting_stickers = True
         self.refresh_sticker_actions()
         self.message("Exporting Print & Cut…")
@@ -4495,12 +4764,56 @@ class Design(QWidget):
             self.refresh_sticker_actions()
             if error:
                 self.message(str(error))
-            elif self.on_exported is not None and self.on_exported(path, project):
-                self.message(f"Saved {path.name} and opened in Send. Print at 100% scale before cutting.")
-            else:
-                self.message(f"Saved {path.name}. Open it in Send → Printed Sheet.")
+                return
+            self.message(message(path, self.on_exported is not None and self.on_exported(path, project, document)))
 
-        self.export_tasks.run(lambda: sticker_print.export(target, project, cutter=cutter), done)
+        self.export_tasks.run(write, done)
+
+    def open_tiles(self):
+        """Split the design across several sheets, with a preview."""
+        from .qt_design_tiles import TileDialog
+        self.finish_text()
+        dialog = self.tile_dialog = TileDialog(self.project, self, unit=self.unit, options=self.tile_options)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.chosen.connect(lambda plan: self.export_tiles(plan, dialog))
+        dialog.open()
+        return dialog
+
+    def export_tiles(self, plan, dialog):
+        """Ask where the sheets go, then save them. Canceling returns to the Tile Design window."""
+        from . import design_tiles
+        if self.exporting_stickers:
+            return
+        stem = design_tiles.file_stem(self.path.name if self.path else self.source)
+        cutter, count = self.device.name, len(plan.sheets)
+        if plan.marks is not None:
+            name, _ = QFileDialog.getSaveFileName(dialog, "Export Print & Cut", str(config.save_folder() / f"{stem}-tiles.zip"),
+                                                  "Print & Cut files (*.zip)",
+                                                  options=QFileDialog.Option.HideNameFilterDetails)
+            if not name:
+                return
+            try:
+                target = sticker_print.destination(Path(name))
+            except ValueError as error:
+                QMessageBox.warning(dialog, "Tile Design", str(error))
+                return
+            config.remember_save_folder(name)
+            self.tile_options = plan.options
+            dialog.accept()
+            self.run_print_export(plan.project, lambda: design_tiles.export_print_and_cut(target, plan, cutter=cutter),
+                                  lambda path, opened: design_tiles.exported_message(path.name, count, opened))
+            return
+        name = QFileDialog.getExistingDirectory(dialog, "Save Cut Files", str(config.save_folder()))
+        if not name:
+            return
+        config.remember_save_folder(Path(name) / stem)
+        self.tile_options = plan.options
+        dialog.accept()
+        self.message("Saving cut files…")
+        self.export_tasks.run(lambda: design_tiles.export_cut_files(name, stem, plan, cutter=cutter),
+                              lambda folder, error: self.message(
+                                  str(error) if error else design_tiles.cut_files_message(folder, count),
+                                  **({"level": "warning"} if error else {})))
 
     def refuse_locked(self, indices=None):
         indices = self.selection() if indices is None else tuple(indices)
@@ -4758,7 +5071,17 @@ class Design(QWidget):
         updated = tuple(replace(shape, visible=visible) if i in targets else shape for i, shape in enumerate(shapes))
         self.commit_shapes(updated, self.selection())
 
+    _listed = None   # the design the object list was last built from
+
     def refresh(self, selection):
+        if self.text_session is not None and self.history.current.shapes != self.text_session["base"]:
+            # A command ran while text was being typed (Ctrl+D, a toolbar button). It worked on the page as
+            # shown, text included, so what the box holds is already committed and older than the design.
+            self.close_text_box()
+        elif self.canvas.start is not None and self.history.current is not self._listed:
+            # A key or shortcut edited the design during a drag, whose shapes are now the older ones.
+            self.canvas.cancel()
+        self._listed = self.history.current
         prev, self.loading = self.loading, True
         self.objects.clear()
         project = self.project
@@ -4884,6 +5207,8 @@ class Design(QWidget):
         elif chosen and chosen != getattr(self, "_layer_selection", ()):
             # A newly selected object makes its layer the current one, as in Illustrator.
             self.set_current_layer(model.layer_of(self.project, self.project.shapes[chosen[0]]))
+        if chosen != getattr(self, "_layer_selection", ()):
+            self.canvas.trace_area = None   # it is a part of the image that was selected
         self._layer_selection = chosen
         self.loading = True
         indices = self.selection()
@@ -4922,8 +5247,9 @@ class Design(QWidget):
         self.origin_grid.setEnabled(bool(indices))
         for widget in (*self.rotate_buttons.values(), self.rotate_by_button, *self.scale_buttons.values(),
                        self.scale_button, self.shear_button, *self.shear_buttons.values(), self.move_by_button,
-                       self.preset_button, self.direction_button, self.nest_button):
+                       self.preset_button, self.direction_button, self.nest_button, self.warp_button):
             widget.setEnabled(bool(indices))
+        qt_rhinestone.refresh(self)
         self.path_button.setEnabled(len(indices) >= 2)
         image = bool(shape and shape.sticker)
         for widget in (*self.trace_styles.values(), self.trace_area_button, self.trace_area_clear,
@@ -4998,6 +5324,23 @@ class Design(QWidget):
         for widget, shown in ((self.gradient_end, kind == "gradient"), (self.gradient_angle, kind == "gradient"),
                               (self.pattern_button, kind == "pattern"), (self.pattern_width, kind == "pattern")):
             self.fill_form.setRowVisible(widget, shown)
+        sketched = model.selected_sketch(shapes, indices)
+        self.sketch_check.setChecked(bool(sketched))
+        self.sketch_check.setEnabled(any(model.sketchable(shapes[i]) for i in indices))
+        kind = sketch.pattern(sketched or sketch.DEFAULT)
+        dotted = kind == stipple.KIND
+        spacing, angle = (sketch.DEFAULT if dotted or not sketched else sketched)[:2]
+        density, size = (sketched if dotted else stipple.DEFAULT)[1:3]
+        self.sketch_spacing.setValue(spacing)
+        self.sketch_angle.setValue(angle)
+        self.stipple_density.setValue(density)
+        self.stipple_size.setValue(size)
+        self.sketch_pattern.setCurrentIndex(self.sketch_pattern.findData(kind))
+        self.sketch_outline.setChecked(not sketched or sketched[3])
+        for widget, used in ((self.sketch_pattern, True), (self.sketch_spacing, not dotted),
+                             (self.sketch_angle, not dotted), (self.stipple_density, dotted),
+                             (self.stipple_size, dotted), (self.sketch_outline.parentWidget(), True)):
+            self.sketch_form.setRowVisible(widget, bool(sketched) and used)
         shadow = shape.shadow if shape else ()
         self.shadow_check.setChecked(bool(shadow))
         x, y, color, opacity = shadow or model.SHADOW_DEFAULT
@@ -5078,12 +5421,16 @@ class Design(QWidget):
     def refresh_status(self):
         project = self.project
         action = model.send_action(project.shapes)
-        count = len(project.artwork(action).paths) if action else 0
+        count, problem = 0, ""
+        try:
+            count = len(project.artwork(action).paths) if action else 0
+        except ValueError as error:   # paths Cut Edge cannot weld; Send refuses them with the same reason
+            problem = str(error)
         self.refresh_sticker_actions()
         self.undo_action.setEnabled(bool(self.history.past))
         self.redo_action.setEnabled(bool(self.history.future))
         self.save_action.setEnabled(self.path is None or self.saved != project)
-        name = self.path.name if self.path else self.source or "Untitled"
+        name = self.document.name
         dirty = project != self.saved
         self.document_title.setAccessibleName(name)
         self.document_title.setText(name)
@@ -5094,9 +5441,10 @@ class Design(QWidget):
         self.save_state.style().unpolish(self.save_state)
         self.save_state.style().polish(self.save_state)
         self.save_state.setVisible(dirty and bool(badge))
+        self.refresh_tabs()
         if action and self.notice_bar.isVisible() and self.notice_bar.property("level") == "warning":
             self.notice_bar.hide()
-        self.status.setText(model.document_summary(project, count, len(self.selection()), unit=self.unit))
+        self.status.setText(problem or model.document_summary(project, count, len(self.selection()), unit=self.unit))
         self.refresh_tool_hint()
 
     def change_size(self):
@@ -5286,7 +5634,7 @@ class Design(QWidget):
             return
         if cut and self.refuse_locked(selection):
             return
-        _clipboard = tuple(self.project.shapes[i] for i in selection)
+        _clipboard = open_designs.copy(self.document, self.project, selection)
         if cut:
             self.delete()
         else:
@@ -5297,9 +5645,18 @@ class Design(QWidget):
         Front puts it exactly on top."""
         if not _clipboard:
             return
-        shapes = self.project.shapes
-        pasted = model.paste(shapes, _clipboard, offset=not in_front)
-        self.commit_shapes(pasted, range(len(shapes), len(pasted)))
+        count = len(self.project.shapes)
+        try:
+            project, layered = open_designs.paste(self.document, self.project, _clipboard, offset=not in_front)
+        except ValueError as error:
+            self.message(str(error), level="warning")
+            return
+        added = range(count, len(project.shapes))
+        if layered:
+            self.history.commit(project)
+            self.refresh(added)
+        else:
+            self.commit_shapes(project.shapes, added)
 
     def measurement(self):
         if not self.canvas.measure:
@@ -5388,7 +5745,7 @@ class Design(QWidget):
             self.message("Select target shapes, then click source shape.")
             return
         shape = self.project.shapes[source]
-        self.change_selected(action=shape.action, stroke=shape.stroke, fill=shape.fill, line_style=shape.line_style,
+        self.change_selected(action=shape.action, stroke=shape.stroke, fill=shape.fill, line_style=shape.line_style, sketch=shape.sketch,
                              line_width_mm=shape.line_width_mm, holder=shape.holder)
 
     def knife(self, start, end):
@@ -5530,6 +5887,8 @@ class Design(QWidget):
             PaletteCommand("Open Page Setup", "Panel", self.open_page_setup, "Ctrl+F1", "media mat registration marks"),
             PaletteCommand("Open Transform", "Panel", lambda: self.dock.open("transform"), "", "scale rotate shear move"),
             PaletteCommand("Open Offset", "Panel", lambda: self.dock.open("offset"), "", "outline inset contour"),
+            PaletteCommand("Open Warp", "Panel", lambda: self.dock.open("warp"), "", "arc arch bulge wave bend text"),
+            PaletteCommand("Open Rhinestones", "Panel", lambda: self.dock.open("rhinestone"), "", "stones gems hotfix template"),
             PaletteCommand("Open Replicate", "Panel", lambda: self.dock.open("replicate"), "", "grid copy mirror fill"),
             PaletteCommand("Open Path Operations", "Panel", lambda: self.dock.open("modify"), "", "weld subtract boolean"),
             PaletteCommand("Open Trace", "Panel", lambda: self.dock.open("trace"), "", "image sticker vectorize"),
@@ -5537,11 +5896,15 @@ class Design(QWidget):
             PaletteCommand("Open Grid and Guides", "Panel", lambda: self.dock.open("grid"), "Ctrl+F4", "snap rulers"),
             PaletteCommand("Review in Send", "Workspace", self.open_send, "Ctrl+F2", "cut send"),
             PaletteCommand("New Design", "File", self.new_project, "Ctrl+N", "blank"),
-            PaletteCommand("Open…", "File", self.open_document, "Ctrl+O", "load project"),
+            PaletteCommand("Open…", "File", self.open_from_menu, "Ctrl+O", "load project"),
             PaletteCommand("Save", "File", self.save, "Ctrl+S", "write"),
+            PaletteCommand("Close Design", "File", self.close_design, "Ctrl+W", "tab"),
+            PaletteCommand("Next Design", "View", lambda: self.step_tab(1), "Ctrl+Tab", "switch tab"),
+            PaletteCommand("Previous Design", "View", lambda: self.step_tab(-1), "Ctrl+Shift+Tab", "switch tab"),
             PaletteCommand("Import…", "File", self.import_art, "Ctrl+Shift+O", "svg dxf pdf studio3"),
             PaletteCommand("Library…", "File", self.open_library, "", "saved shapes"),
             PaletteCommand("Export Print & Cut…", "File", self.export_stickers, "", "pdf zip sticker"),
+            PaletteCommand("Tile Design…", "File", self.open_tiles, "", "split oversized large sheets poster banner"),
             PaletteCommand("Export Studio3 File…", "File", self.export_studio3, "", "silhouette"),
             PaletteCommand("Place Image…", "Image", self.place_sticker, "", "png jpg photo"),
             PaletteCommand("Trace and Bleed…", "Image", self.trace_sticker, "", "sticker outline"),
@@ -5653,7 +6016,7 @@ class Design(QWidget):
             page, ok = QInputDialog.getInt(self, "Choose a Page", f"{error.kind} page", 1, 1, error.count)
             return importer.load(path, page=page) if ok else None
 
-    def open_document(self):
+    def open_from_menu(self):
         """File › Open…: a design to edit. While Send is on view it is Send's Open…, which also
         takes a cut file for Send and a printed sheet."""
         if self.dock.sending() and self.open_for_send is not None:
@@ -5669,6 +6032,10 @@ class Design(QWidget):
 
     def open_path(self, path):
         self.finish_text()
+        if (opened := self.designs.holding(path)) is not None:
+            self.show_design(opened)
+            self.message(open_designs.already_open(path.name))
+            return
         native = path.suffix.casefold() == ".scc-template"
         package_note = ""
         try:
@@ -5695,13 +6062,12 @@ class Design(QWidget):
         except (ValueError, OSError) as error:
             self.message(str(error), level="warning")
             return
-        if self.may_replace():
-            self.replace_document(project, path if native else None, path.name)
-            qt_stencilcraft.opened(self, path)
-            config.remember_design(path)
-            notice = " ".join(filter(None, (design_text.unavailable_fonts(project) or details, package_note)))
-            if notice:
-                self.message(notice, kind="" if native else "import")
+        self.open_document(project, path if native else None, path.name)
+        qt_stencilcraft.opened(self, path)
+        self.remember_design(path)
+        notice = " ".join(filter(None, (design_text.unavailable_fonts(project) or details, package_note)))
+        if notice:
+            self.message(notice, kind="" if native else "import")
 
     def import_art(self):
         """One Import… for artwork and images, routed by file type."""
@@ -5743,25 +6109,144 @@ class Design(QWidget):
             self.message(drop.notice, level="warning")
 
     def replace_document(self, project, path=None, source=None, *, keep_view=False):
-        """`keep_view`: the page is the one on view already (Send drew its job again), so the
-        zoom and position stay where they are."""
+        """Put a design in the open tab, in place of the one there. `keep_view`: the page is the one on
+        view already (Send drew its job again), so the zoom and position stay where they are."""
+        self._leave_design()
+        self.designs.replace(Document(project, path, source))
+        self._enter_design((0,) if project.shapes else (), keep_view=keep_view)
+
+    def open_document(self, project, path=None, source=None):
+        """Open a design in a tab of its own, or in the open tab if nobody has touched it."""
+        self._leave_design()
+        self.designs.add(Document(project, path, source))
+        self._enter_design((0,) if project.shapes else ())
+
+    def show_design(self, document):
+        """Go to another open design; its undo history, selection, and view are as they were left."""
+        if document is self.document:
+            return
+        self._leave_design()
+        self.designs.active = document
+        self._enter_design(document.view.get("selection", ()))
+        if self.on_tab_chosen is not None:
+            self.on_tab_chosen()
+
+    def step_tab(self, step):
+        self.show_design(self.designs.neighbor(step))
+
+    def _settle_edits(self):
+        """Finish what is being typed or drawn, in the design it belongs to."""
+        for window in (self.layer_details, self):
+            focused = window.focusWidget()
+            if focused not in (None, self.text_box, self.design_tabs) and not self.dock.in_send(focused):
+                focused.clearFocus()   # a field takes what was typed when focus leaves it
         self.finish_text()
+        if len(set(self.canvas.polygon)) > 1:
+            self.canvas.finish_polygon()
+
+    def _grid_controls(self):
+        return ((self.spacing, "value", "setValue"), (self.grid_divisions, "value", "setValue"),
+                (self.grid_style, "currentIndex", "setCurrentIndex"), (self.show_grid, "isChecked", "setChecked"),
+                (self.snap, "isChecked", "setChecked"), (self.smart_snap, "isChecked", "setChecked"))
+
+    def _leave_design(self):
+        self._settle_edits()
+        self.layer_details.hide()
         self.canvas.cancel()
         self.canvas.polygon.clear()
+        self.canvas.trace_area = self.canvas.measure = None
+        self.center_check.setChecked(False)
         self.notice_bar.hide()
         self.notice_label.setText("")
-        self.path, self.source = path, source
-        self.collapsed_groups.clear()
-        self.history = model.History(project)
-        self.saved = project
-        if project.registration:
-            self.last_marks = project.registration
+        canvas = self.canvas
+        self.document.custom_page = self.media.currentData() == "Custom"
+        self.document.view = {
+            "selection": self.selection(),
+            "zoom": None if canvas.fitted else (
+                canvas.transform(), canvas.fit_scale,
+                canvas.mapToScene(canvas.viewport().rect()).boundingRect().center()),
+            "grid": tuple(getattr(widget, read)() for widget, read, _write in self._grid_controls()),
+        }
+
+    def _enter_design(self, selection, *, keep_view=False):
+        document, canvas = self.document, self.canvas
         prev, self.loading = self.loading, True
-        self.media.setCurrentIndex(0)
+        self.media.setCurrentIndex(self.media.findData("Custom") if document.custom_page else 0)
         self.loading = prev
-        self.refresh((0,) if project.shapes else ())
-        if not keep_view:
-            self.canvas.fit()
+        for (widget, read, write), value in zip(self._grid_controls(), document.view.get("grid", ())):
+            if getattr(widget, read)() != value:
+                getattr(widget, write)(value)
+        # The selection is the one this design had, not a new one that would change its current layer.
+        self._layer_selection = tuple(selection)
+        self.refresh(selection)
+        if keep_view:
+            pass
+        elif (zoom := document.view.get("zoom")) is None:
+            canvas.fit()
+        else:
+            transform, canvas.fit_scale, center = zoom
+            canvas.setTransform(transform)
+            canvas.look_at(center)
+            canvas.fitted = False
+            canvas.zoom_changed.emit(canvas.actual_percent())
+        if not self.design_tabs.hasFocus() and not self.dock.sending():
+            canvas.setFocus()
+
+    def refresh_tabs(self):
+        tabs, designs = self.design_tabs, self.designs
+        with QSignalBlocker(tabs):
+            while tabs.count() > len(designs):
+                tabs.removeTab(tabs.count() - 1)
+            while tabs.count() < len(designs):
+                tabs.addTab("")
+            for at, (label, tip) in enumerate(zip(designs.labels(), designs.tooltips())):
+                label = label.replace("&", "&&")   # a single one marks a keyboard shortcut
+                if tabs.tabText(at) != label:
+                    tabs.setTabText(at, label)
+                tabs.setTabToolTip(at, tip)
+            tabs.setCurrentIndex(designs.index)
+        several = len(designs) > 1
+        tabs.setVisible(several)
+        self.next_tab_action.setEnabled(several)
+        self.previous_tab_action.setEnabled(several)
+
+    def _tab_clicked(self, at):
+        if 0 <= at < len(self.designs):
+            self.show_design(self.designs.documents[at])
+
+    def close_design(self, document=None):
+        """Close a tab, asking first if it has unsaved changes. Closing the last one leaves a blank design."""
+        document, shown = document or self.document, self.document
+        if document is shown:
+            self._settle_edits()
+        if document.dirty:
+            self.show_design(document)   # the question is about the design on screen
+            if not self.may_replace():
+                return False
+        if len(self.designs) == 1:
+            project = self.project
+            self.replace_document(model.Project(project.width, project.height, (), project.registration, project.mat))
+            return True
+        if document is self.document:
+            self._leave_design()
+        self.designs.remove(document)
+        if shown is not document:
+            self.show_design(shown)
+            self.refresh_tabs()
+        else:
+            self._enter_design(self.document.view.get("selection", ()))
+            if self.on_tab_chosen is not None:
+                self.on_tab_chosen()
+        return True
+
+    def may_close(self):
+        """Ask about every design with unsaved changes before the window closes."""
+        self._settle_edits()
+        for document in self.designs.unsaved():
+            self.show_design(document)
+            if not self.may_replace():
+                return False
+        return True
 
     def new_project(self):
         """File > New: the New Document dialog chooses the page."""
@@ -5783,23 +6268,19 @@ class Design(QWidget):
         return dialog
 
     def create_document(self, details):
-        """A page from New Document: kept in Recent, then the blank document."""
-        self.finish_text()
-        if not self.may_replace():
-            dialog = getattr(self, "new_document_dialog", None)
-            if dialog is not None:
-                dialog.show()   # Cancel goes back to the dialog, with its choices as they were
-            return False
+        """A page from New Document, in a tab of its own, and kept in Recent."""
         project = new_document.project_for(details)
-        new_document.remember_page(details.name, project.width, project.height, project.mat,
-                                   project.registration is not None, details.layout)
-        self.replace_document(project, source=details.name or None)
-        return True
+        self.open_document(project, source=details.name or None)
+        try:
+            new_document.remember_page(details.name, project.width, project.height, project.mat,
+                                       project.registration is not None, details.layout)
+        except OSError as error:
+            self.message(f"Could not save recent size. {error}", level="warning")
 
     def may_replace(self):
         if self.project == self.saved:
             return True
-        name = self.path.name if self.path else self.source or "Untitled"
+        name = self.document.name
         choice = QMessageBox.question(self, "Save Design?", f"Save changes to {name}?",
             QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Save)
@@ -5814,6 +6295,20 @@ class Design(QWidget):
         self.library_dialog = LibraryDialog(self)
         self.library_dialog.open()
 
+    @staticmethod
+    def remember_design(path):
+        """Open Recent only: the design itself is already open or saved."""
+        try:
+            config.remember_design(path)
+        except OSError:
+            pass
+
+    def clear_recent(self):
+        try:
+            config.clear_recent_designs()
+        except OSError as error:
+            self.message(f"Could not clear recent designs. {error}", level="warning")
+
     def fill_recent_menu(self):
         """Studio's Open Recent: designs opened or saved, newest first."""
         menu = self.recent_menu
@@ -5824,7 +6319,7 @@ class Design(QWidget):
             action.setToolTip(str(path))
         if recent:
             menu.addSeparator()
-        clear = menu.addAction("Clear Recent", config.clear_recent_designs)
+        clear = menu.addAction("Clear Recent", self.clear_recent)
         clear.setEnabled(bool(recent))
 
     def save_selection(self):
@@ -5848,16 +6343,25 @@ class Design(QWidget):
         except (OSError, ValueError) as error:
             self.message(str(error), level="warning")
             return
-        config.remember_design(path)
+        self.remember_design(path)
         saved_unit = "object" if len(project.shapes) == 1 else "objects"
         self.message(f"Saved {len(project.shapes)} {saved_unit} to {path.name}.")
+
+    def source_stem(self):
+        """A file name for the unsaved design: its source file's, or the name typed in New Design, which
+        may hold a period, a slash, or a Windows drive or path separator."""
+        name = self.source or ""
+        path = Path(name)
+        if f"*{path.suffix.lower()}" in sources.OPEN_PATTERNS:
+            name = path.stem
+        return name.translate(str.maketrans("/\\:", "---")).strip(". ") or "design"
 
     def save(self, *, as_new=False):
         self.finish_text()
         path = self.path
         if path is None or as_new:
             default = str(path) if path else str(
-                config.design_folder() / Path(self.source or "design").with_suffix(".scc-template").name)
+                config.design_folder() / f"{self.source_stem()}.scc-template")
             value, _ = QFileDialog.getSaveFileName(self, "Save Design", default, "Design projects (*.scc-template);;"
                                                    "StencilCraft documents (*.stencilcraft)")
             if not value:
@@ -5868,13 +6372,16 @@ class Design(QWidget):
                 if path.exists():
                     self.message(f"Select {path.name} to overwrite it.", level="warning")
                     return False
+        if self.designs.holding(path, besides=self.document) is not None:
+            self.message(open_designs.path_in_use(path), level="warning")
+            return False
         try:
             notes = qt_stencilcraft.save_design(self, path)
         except (OSError, ValueError) as error:
             self.message(str(error), level="warning")
             return False
         self.path, self.saved = path, self.project
-        config.remember_design(path)
+        self.remember_design(path)
         self.refresh_status()
         self.message(" ".join([f"Saved {path.name}.", *(notes or ())]))
         return True

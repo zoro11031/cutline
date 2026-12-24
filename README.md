@@ -17,7 +17,8 @@ Cameo 4, then added general design tools.
   card layouts, or a Print & Cut page. Recent sizes are listed under **Recent**.
 - Trace images, offset, weld, subtract, and nest shapes, and draw dashed lines
   that cut as perforations.
-- Open SVG, DXF, PDF, Ai, EPS, image, and Silhouette Studio `.studio3` files.
+- Open SVG, DXF, PDF, Ai, EPS, GSD, image, embroidery (PES, DST, EXP, JEF, XXX), and
+  Silhouette Studio `.studio3` files.
 - Open, edit, and save StencilCraft `.stencilcraft` designs, including board
   size, layers, placed images, text, and kerf
   ([supported fields](docs/file-formats.md#stencilcraft-documents)). Kerf is a
@@ -135,9 +136,9 @@ Cutline has been tested physically on a Silhouette Cameo 4 over USB and
 Bluetooth (firmware 1.05 and 1.20), including design, Print & Cut registration,
 and multi-pass cutting. One Cameo 3 owner reported a registered Print & Cut over
 USB (2026-12-10). Other Silhouette models are untested on hardware. Some
-Silhouette Studio features, such as text warp, rhinestones, and emboss, are
+Silhouette Studio features, such as emboss and the Power Engraver, are
 missing. See the [Silhouette Studio parity chart](docs/studio-parity.md)
-(75.5%) for the status of each feature.
+(80.5% as of 2026-12-24) for the status of each feature.
 
 ## Thanks
 

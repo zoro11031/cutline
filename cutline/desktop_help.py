@@ -151,6 +151,12 @@ DESIGN_HELP = {
     "object_layer": "The layer the selected objects are on. Its material and settings decide how they cut.",
     "rotate_objects": "Rotate objects with the page when orientation changes: "
                       "clockwise into landscape, counterclockwise into portrait.",
+    "sketch_fill": "Fill closed shapes with lines or dots, cut or drawn with the object's action, layer and tool.",
+    "sketch_outline": "Cut or draw the outline as well as the fill inside it.",
+    "stone_hole": "The diameter cut for each stone. Follows the stone size until changed. "
+                  "Make it larger if stones do not drop in.",
+    "stone_spacing": "The least material left between two holes.",
+    "stone_add": "Adds the holes and sets the selected shapes to None, so only the holes cut.",
 }
 
 # The Tool Path view of the sheet preview: the same words in both frontends.
@@ -303,6 +309,13 @@ GLOSSARY_TITLE = "Glossary"
 # a group's children are (term, text) pairs. Terms use the names the controls show.
 GLOSSARY = (
     ("Send", (
+        ("Matrix Copy", (
+            ("Columns and Rows", "Set how many copies of the whole job are cut across and down."),
+            ("Horizontal spacing and Vertical spacing", "Set the gaps between copies, measured between the "
+                                                        "outermost cut lines."),
+            ("Fill page", "Cuts as many copies as fit on the sheet, starting at its top left."),
+            ("Edge margin", "Sets how far the copies stay from the edge of the sheet when Fill page is on."),
+        )),
         ("Card Layout", (
             ("Media and Cards", (
                 ("Layout preset", "A saved set of the sheet, orientation, card size and mark settings. Custom "
@@ -513,8 +526,9 @@ GLOSSARY = (
                                                       "has. On replaces the stored values."),
             )),
             ("Distance", (
-                ("A to B and 1 to 2", "The measured distances between the cut slits. Both should be 200 mm. "
-                                      "Saving them corrects the cutter's distance scale."),
+                ("A to B and 1 to 2", "The distances between the cut slits, measured with no adjustment stored. "
+                                      "Saving them replaces the stored distances, and 200 mm clears them."),
+                ("Add to Distance", "Adds a measurement of lines that were cut with the adjustment stored."),
             )),
             ("Software Offset", (
                 ("Software offset", MACHINE_CALIBRATION["software_offset_hint"]),
@@ -584,6 +598,19 @@ GLOSSARY = (
                 ("Angle", "Sets the direction of a gradient, in degrees."),
                 ("Tile width", "Sets the width of one tile of a pattern fill."),
             )),
+            ("Sketch fill", (
+                ("Sketch fill", "Fills a closed shape with lines or dots the tool follows, such as a pen drawing in a "
+                                "letter. The fill uses the object's action, layer and tool holder. A blade cuts "
+                                "them, so choose a pen in Send to draw them. To cut the outline and draw the "
+                                "lines, use Detach Lines and give each object its own tool."),
+                ("Pattern", "Sets lines in one direction, Crosshatch for lines in two, or Stipple for "
+                            "scattered dots."),
+                ("Line spacing", "Sets the distance between the lines."),
+                ("Line angle", "Sets the direction of the lines, in degrees."),
+                ("Dots per cm²", "Sets how many stipple dots fill each square centimeter."),
+                ("Dot size", "Sets the width of a stipple dot. Each dot is drawn or cut as a small circle."),
+                ("Include outline", DESIGN_HELP["sketch_outline"]),
+            )),
             ("Shadow", (
                 ("Shadow", "Adds a copy of the object in one color, offset and printed under it. A shadow is "
                            "never cut."),
@@ -595,6 +622,10 @@ GLOSSARY = (
         ("Text", (
             ("Text Style", (
                 ("Font", "Sets the typeface. Bold and Italic use that font's bold and italic styles."),
+                ("Selected letters", "Take a change of font, size, bold, italic, or underline on their own. "
+                                     "Edit the text and select the letters first."),
+                ("Underline", "Draws a line under the text. The line is joined to any letter it touches, so "
+                              "they cut as one outline."),
                 ("Justification", "Aligns text left, center, or right."),
                 ("Size", "Sets the text height in points. 72 pt is about 25 mm."),
                 ("Character spacing", "Sets the space between letters, as a percentage of the normal spacing."),
@@ -659,7 +690,7 @@ GLOSSARY = (
                 ("Shear", "Slants the selection by the Horizontal and Vertical angles."),
             )),
         )),
-        ("Replicate, Offset and Nesting", (
+        ("Replicate, Offset, Warp, Rhinestones and Nesting", (
             ("Replicate", (
                 ("Method", "Sets how copies are placed: from a preset, in a grid, in a direction, or along a "
                            "path."),
@@ -679,6 +710,29 @@ GLOSSARY = (
                              "outside the shape and a negative value draws it inside."),
                 ("Corners", "Sets how the offset outline turns a corner. Corner keeps corners sharp. "
                             "Round curves them."),
+            )),
+            ("Warp", (
+                ("Style", "Sets the shape the selection is bent into. Arc bends it around a circle, up to a half "
+                          "turn. Arch, Wave and Rise move it up or down along a curve. Dome moves only the top "
+                          "edge, Bowl only the bottom edge and Bulge both. Taper narrows the top."),
+                ("Amount", "Sets how far the selection bends. A negative value bends it the other way."),
+            )),
+            ("Rhinestones", (
+                ("Rhinestones", "Cuts a template of round holes that hold rhinestones for pressing onto fabric. "
+                                "The new holes keep the spacing from stones already in the design, so an edge "
+                                "can be filled with a second size. Release Compound Path separates the holes, "
+                                "so single stones can be moved or deleted."),
+                ("Place", "Sets where the stones go. Edge follows the outline, with a stone on each sharp "
+                          "corner. Linear Fill makes straight rows inside the shape. Radial Fill makes rows "
+                          "that follow the outline inward."),
+                ("Stone size", "The SS size on the packet, with the widest stone usually sold as that size."),
+                ("Hole", "Sets the diameter of the holes, a little wider than the stone. Stones vary by brand, so "
+                         "cut a few holes and try the stones first. A kerf in the design widens the holes by "
+                         "its width."),
+                ("Spacing", "Sets the least material left between two holes. Edge and Radial Fill spread the "
+                            "stones evenly, so the space can be wider."),
+                ("Add Stones", "Adds the holes and sets the Action of the selected shapes to None, so only the "
+                               "holes are cut."),
             )),
             ("Nesting", (
                 ("Nest in", "Sets where Nest packs the selection. Cut area uses the area the cutter can reach. "

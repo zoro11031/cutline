@@ -4,7 +4,79 @@ import math
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from . import config
+from . import config, ui_tokens
+
+
+def set_hex_source(cr, color, alpha=1.0):
+    cr.set_source_rgba(*(int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)), alpha)
+
+
+def draw_check_badge(cr, x, y, radius, good, colorblind=False, ring=0.0):
+    """A disc with a tick for a passed check or an exclamation mark for a failed one."""
+    cr.save()
+    cr.translate(x, y)
+    cr.scale(radius, radius)
+    cr.set_dash([])
+    cr.new_path()
+    if ring:
+        cr.arc(0, 0, 1 + ring, 0, 2 * math.pi)
+        cr.set_source_rgb(1, 1, 1)
+        cr.fill()
+    cr.arc(0, 0, 1, 0, 2 * math.pi)
+    set_hex_source(cr, ui_tokens.check_color(good, colorblind))
+    cr.fill()
+    cr.set_source_rgb(1, 1, 1)
+    cr.set_line_width(0.24)
+    cr.set_line_cap(1)      # round
+    cr.set_line_join(1)     # round
+    if good:
+        for point in ui_tokens.BADGE_TICK:
+            cr.line_to(*point)
+    else:
+        for point in ui_tokens.BADGE_BANG:
+            cr.line_to(*point)
+        cr.move_to(*ui_tokens.BADGE_BANG_DOT)
+        cr.close_path()
+    cr.stroke()
+    cr.restore()
+
+
+class CheckResultRow(Adw.ActionRow):
+    """The outcome of a check: a badge, a title and its details, tinted by the result."""
+
+    TINTS = ("scc-check-good", "scc-check-bad", "scc-check-good-cvd", "scc-check-bad-cvd")
+
+    def __init__(self, title):
+        super().__init__(title=title)
+        self.good, self.colorblind = None, False
+        self.set_subtitle_lines(0)
+        self.set_use_markup(False)  # errors may quote a file name or a "<"
+        self.badge = Gtk.DrawingArea(content_width=24, content_height=24, valign=Gtk.Align.CENTER, visible=False)
+        self.badge.set_draw_func(self.draw_badge)
+        self.add_prefix(self.badge)
+
+    def draw_badge(self, _area, cr, width, height):
+        if self.good is not None:
+            draw_check_badge(cr, width / 2, height / 2, min(width, height) / 2, self.good, self.colorblind)
+
+    def show_result(self, good, title, detail=""):
+        """`good` is True or False for a result, and None before there is one."""
+        self.good = good
+        self.set_title(title)
+        self.set_subtitle(detail)
+        self.badge.set_visible(good is not None)
+        self.show_tint()
+
+    def set_colorblind(self, enabled):
+        self.colorblind = enabled
+        self.show_tint()
+
+    def show_tint(self):
+        for name in self.TINTS:
+            self.remove_css_class(name)
+        if self.good is not None:
+            self.add_css_class(self.TINTS[(not self.good) + 2 * bool(self.colorblind)])
+        self.badge.queue_draw()
 
 
 def lines_height(label, lines):
@@ -68,35 +140,7 @@ def wrapping_row(*children, spacing=6, fill=False):
     return row
 
 
-class ZoomLevel(Gtk.Label):
-    """The zoom percentage. Setting it moves the zoom slider beside it, so the two agree."""
-
-    def __init__(self, scale):
-        super().__init__(label="100%", width_chars=5)
-        self.scale = scale
-        self.syncing = False
-
-    def set_label(self, text):
-        super().set_label(text)
-        try:
-            percent = float(text.rstrip("%"))
-        except ValueError:
-            return
-        self.syncing = True
-        self.scale.set_value(math.log10(max(ZOOM_RANGE[0], min(ZOOM_RANGE[1], percent))))
-        self.syncing = False
-
-    def percent(self):
-        try:
-            return max(1.0, float(self.get_label().rstrip("%")))
-        except ValueError:
-            return 100.0
-
-
-ZOOM_RANGE = (10, 1000)   # the slider's range, in percent, on a log scale
-
-
-def zoom_controls(zoom_by, fit, *, fit_button=None, center=None):
+def zoom_controls(zoom_by, fit, *, fit_button=None, slider=None, center=None):
     """The Craft apps' zoom strip: Fit and Center pills, then − slider + and the percentage."""
     box = Gtk.Box(spacing=4)
     if fit_button is None:
@@ -107,21 +151,14 @@ def zoom_controls(zoom_by, fit, *, fit_button=None, center=None):
         center_button = Gtk.Button(label="Center", tooltip_text="Center the page", css_classes=["scc-pill"])
         center_button.connect("clicked", lambda _button: center())
         box.append(center_button)
-    scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, *(math.log10(v) for v in ZOOM_RANGE), 0.01)
-    scale.set_draw_value(False)
-    scale.set_size_request(110, -1)
-    scale.update_property([Gtk.AccessibleProperty.LABEL], ["Zoom"])
-    level = ZoomLevel(scale)
-    scale.connect("value-changed", lambda widget: None if level.syncing else
-                  zoom_by(10 ** widget.get_value() / level.percent()))
-    for label, tip, action in (("−", "Zoom out", lambda: zoom_by(0.8)), (None, None, None),
-                               ("+", "Zoom in", lambda: zoom_by(1.25))):
-        if label is None:
-            box.append(scale)
-            continue
+        box.center_button = center_button
+    level = Gtk.Label(label="100%", width_chars=5)
+    for label, tip, factor in (("−", "Zoom out", 0.8), ("+", "Zoom in", 1.25)):
         widget = Gtk.Button(label=label, tooltip_text=tip, css_classes=["flat", "scc-zoom-step"])
-        widget.connect("clicked", lambda _button, call=action: call())
+        widget.connect("clicked", lambda _button, factor=factor: zoom_by(factor))
         box.append(widget)
+        if factor < 1 and slider is not None:
+            box.append(slider)
     box.append(level)
     return box, level
 
@@ -134,6 +171,8 @@ def protect_settings_wheel(widget):
         controller.connect("scroll", _scroll_settings_pane)
         widget.add_controller(controller)
         return
+    if isinstance(widget, Gtk.Expander) and not widget.get_expanded():
+        protect_settings_wheel(widget.get_child())   # not a child widget until it opens
     child = widget.get_first_child()
     while child is not None:
         protect_settings_wheel(child)

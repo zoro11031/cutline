@@ -177,7 +177,8 @@ Expected outcome: a printed sheet whose mark spacing matches the PDF.
 3. In **Printed Sheet**, choose **Open Print File…** and select the PDF or
    print ZIP you printed.
 4. Choose **Check PDF Marks**. Cutline measures the marks in the PDF and
-   reports whether they match the layout.
+   reports whether they match the layout. Each mark on the sheet gets a tick
+   if it matches or an exclamation mark if it is missing or out of place.
 5. Set the preview mode at the top of **Send** to **Overlay**. Check that each
    cut outline sits directly on its printed card.
 
@@ -325,6 +326,10 @@ object. **Action** determines how the cutter treats the object:
   lines.
 - None prints the object without cutting it.
 
+Click a section heading with an arrow in a panel to fold that section away, and
+click it again to bring it back. From the keyboard, press Tab to reach the heading and
+Space to fold it. Sections stay folded until you close Cutline.
+
 ### Add images and trace stickers
 
 Choose **Image → Place Image…** to insert a PNG, JPEG, WebP, BMP, TIFF, or GIF
@@ -337,9 +342,13 @@ slightly past the cut line to avoid white borders from small alignment shifts.
 ### Open and import other files
 
 **File → Open…** opens Cutline designs (`.scc-template`), `.2mf` packages,
-SVG, DXF, PDF, Silhouette Studio (`.studio3`), Ai, EPS, and StencilCraft
-(`.stencilcraft`) files. When importing an SVG, Cutline reports the scale it
-used; verify dimensions before cutting.
+SVG, DXF, PDF, Silhouette Studio (`.studio3`), Ai, EPS, ROBO Master
+(`.gsd`), StencilCraft (`.stencilcraft`), and embroidery (PES, DST, EXP, JEF, XXX) files. When importing
+an SVG, Cutline reports the scale it used; verify dimensions before cutting.
+
+An embroidery file opens with one layer per thread color, and every stitch is a
+line to cut. For an applique, keep the placement line and delete the layers with
+the tack-down and satin stitches.
 
 ### Layers
 
@@ -363,8 +372,13 @@ For Print & Cut:
 4. Continue from
    [Choose the cutter and material](#4-choose-the-cutter-and-material).
 
+For a design larger than one sheet, choose **File → Tile Design…**. See
+[Tiling a large design](reference.md#tiling-a-large-design).
+
 For cut-only jobs such as vinyl, choose **Review in Send**, select the
-material, and choose **Send to Cutter**.
+material, and choose **Send to Cutter**. To cut the job several times on one
+sheet, choose **Matrix Copy…** under **What to cut** first. See
+[Layout](reference.md#layout).
 
 ## 9. Troubleshooting
 
@@ -508,8 +522,8 @@ Choose **Cutter → Calibrate Cutter…** to open the calibration dialog.
    average values:
    - Positive **X (mm)** moves cuts right; negative moves them left.
    - Positive **Y (mm)** moves cuts down; negative moves them up.
-   - By default, entered values are added to the stored offset. Turn on **Set
-     exact total instead of adding** to replace the stored offset directly.
+   - By default, entered values are added to the stored offset. Turn on
+     **Replace stored total** to replace the stored offset directly.
 4. Choose **Save Hardware Offset**.
 
 ### Distance adjustment
@@ -523,7 +537,7 @@ If cuts come out the wrong size even after confirming a 100% printout, expand
 2. Measure the two 200 mm intervals and enter them in **A to B (mm)** and
    **1 to 2 (mm)**.
 3. Choose **Save Distance**. This replaces the stored distances, so enter
-   measurements taken with no adjustment stored.
+   measurements taken with no adjustment stored. Saving 200 mm clears them.
 4. If lines cut again with the adjustment stored are still off, enter the new
    measurements under **Still off? Add an adjusted measurement** and choose
    **Add to Distance**.

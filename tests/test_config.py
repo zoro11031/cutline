@@ -28,6 +28,28 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(kept.read_text(), damaged)
         self.assertIn("last_save_folder", json.loads(config.settings_path().read_text()))
 
+    def test_settings_nested_too_deeply_are_set_aside(self):
+        config.settings_path().write_text("[" * 200000)
+        self.assertEqual(config.load_settings(), {})
+        self.assertTrue(config.settings_path().with_name("settings.json.bad").is_file())
+
+    def test_numbers_no_float_can_hold_read_as_the_defaults(self):
+        huge = "1" + "0" * 400
+        config.settings_path().write_text(
+            f'{{"cut_offset_mm": [{huge}, 0], "start_offset_mm": [{huge}, 0], "scan_offset_mm": [{huge}, 0], '
+            f'"min_start_y_mm": {huge}, "blade_kerf_mm": {{"a": {huge}}}, "kerf_limit": {huge}}}')
+        self.assertEqual(config.cut_offset(), (0.0, 0.0))
+        self.assertEqual(config.start_offset(), (0.0, 0.0))
+        self.assertEqual(config.scan_offset(), (0.0, 0.0))
+        self.assertEqual(config.min_start_y(), 0.0)
+        self.assertEqual(config.blade_kerf(), {})
+        self.assertEqual(config.kerf_corners()[1], 4.0)
+        for value, width in (("NaN", 300), ("Infinity", 560), ("-Infinity", 220), (huge, 560), ("400", 400)):
+            with self.subTest(value=value):
+                config.settings_path().write_text(
+                    f'{{"design_ui": {{"sidebar_width": {value}, "properties_ratio": {value}}}}}')
+                self.assertEqual(config.load_design_ui()["sidebar_width"], width)
+
     def test_settings_that_are_not_an_object_are_set_aside(self):
         config.settings_path().write_text("[1, 2]")
         self.assertEqual(config.load_settings(), {})

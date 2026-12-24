@@ -1,10 +1,11 @@
 //! Line coverage rasterizer for `cutline.studio3_derived`.
 //!
-//! This is a literal port of `_py_coverage` in `cutline/studio3_derived.py`.
 //! The loop order, the truncation toward zero, and the clamps follow the
-//! Python code step for step so the two paths give the same bits.
+//! Python code this replaced step for step, so the output keeps the same bits.
 
 use std::slice;
+
+use crate::studio3_doc::{self as doc, QuantSubpath};
 
 const OK: i32 = 0;
 const ERR_INVALID_ARG: i32 = -1;
@@ -52,7 +53,7 @@ fn exact_mul(x: f64, y: f64) -> (f64, f64) {
 /// last bit on some inputs, which would break bit-identical output.
 ///
 /// Returns `None` for inputs outside the normal exponent range; the caller
-/// then reports an error and the Python path runs instead.
+/// then reports an error.
 fn py_hypot(x: f64, y: f64) -> Option<f64> {
     if !x.is_finite() || !y.is_finite() {
         return None;
@@ -127,6 +128,10 @@ pub fn line_coverage(
     out.fill(0.0);
     let r = width / 2.0 + 1.0;
     let r_int = r as i64;
+    // Past this distance the coverage is 0. The margin is far wider than the
+    // rounding of the squares, so the exact distance decides every close case.
+    let reach = width / 2.0 + 0.5;
+    let reach2 = if reach > 0.0 { reach * reach * (1.0 + 1e-9) } else { 0.0 };
     let wi = w as i64;
     let hi_lim = h as i64;
 
@@ -187,8 +192,13 @@ pub fn line_coverage(
                     } else {
                         py_max(0.0, py_min(1.0, ((cx - ax) * dx + (cy - ay) * dy) / l2))
                     };
-                    let d = py_hypot(cx - ax - t * dx, cy - ay - t * dy).ok_or(ERR_INVALID_ARG)?;
-                    let cov = py_max(0.0, py_min(1.0, width / 2.0 + 0.5 - d));
+                    let (ex, ey) = (cx - ax - t * dx, cy - ay - t * dy);
+                    let d2 = ex * ex + ey * ey;
+                    if d2 > reach2 && d2 < f64::INFINITY {
+                        continue;
+                    }
+                    let d = py_hypot(ex, ey).ok_or(ERR_INVALID_ARG)?;
+                    let cov = py_max(0.0, py_min(1.0, reach - d));
                     let idx = py as usize * w + px as usize;
                     if cov > out[idx] {
                         out[idx] = cov;
@@ -324,112 +334,105 @@ pub fn preview_rgb565(
     Ok(())
 }
 
-/// Shared FFI wrapper for the byte-output entry points.
-///
-/// # Safety
-///
-/// Same pointer rules as `cutline_core_line_coverage`. `out` must hold `out_len`
-/// writable bytes.
-unsafe fn run_byte_ffi(
-    coords: *const f64,
-    coords_len: usize,
-    counts: *const usize,
-    counts_len: usize,
-    out: *mut u8,
-    out_len: usize,
-    body: impl FnOnce(&[f64], &[usize], &mut [u8]) -> Result<(), i32>,
-) -> i32 {
-    if (coords.is_null() && coords_len != 0)
-        || (counts.is_null() && counts_len != 0)
-        || (out.is_null() && out_len != 0)
-    {
-        return ERR_INVALID_ARG;
-    }
-    let result = {
-        // Safety: pointer and length checks above; empty slices never dereference.
-        let coords = if coords_len == 0 {
-            &[][..]
-        } else {
-            unsafe { slice::from_raw_parts(coords, coords_len) }
-        };
-        let counts = if counts_len == 0 {
-            &[][..]
-        } else {
-            unsafe { slice::from_raw_parts(counts, counts_len) }
-        };
-        let out = if out_len == 0 {
-            &mut [][..]
-        } else {
-            unsafe { slice::from_raw_parts_mut(out, out_len) }
-        };
-        match body(coords, counts, out) {
-            Ok(()) => OK,
-            Err(code) => code,
-        }
+/// Every subpath as a polyline (48 parts per curve) scaled to the canvas. The box from the page
+/// origin to the content's right and bottom edges is fitted to the canvas less `margin` and centered.
+/// `rotate` puts page y along canvas x and page x upward. `shift` is added to each canvas point.
+fn fitted_lines(
+    subs: &[QuantSubpath],
+    bounds: [f64; 4],
+    (w, h): (f64, f64),
+    rotate: bool,
+    margin: f64,
+    shift: (f64, f64),
+) -> (Vec<f64>, Vec<usize>) {
+    // Content on the page's left or top edge has no extent on that axis; any scale fits it.
+    let extent = |v: f64| if v == 0.0 { 1.0 } else { v };
+    let (x1, y1) = (extent(bounds[2]), extent(bounds[3]));
+    let (s, ox, oy) = if rotate {
+        let s = py_min((w - margin) / y1, (h - margin) / x1);
+        (s, (w - s * y1) / 2.0, (h + s * x1) / 2.0)
+    } else {
+        let s = py_min((w - margin) / x1, (h - margin) / y1);
+        (s, (w - s * x1) / 2.0, (h - s * y1) / 2.0)
     };
-    result
+    let mut coords = Vec::new();
+    let mut counts = Vec::with_capacity(subs.len());
+    for sub in subs {
+        let start = coords.len();
+        doc::polyline(sub, 48, |x, y| {
+            let (cx, cy) = if rotate { (ox + s * y, oy - s * x) } else { (ox + s * x, oy + s * y) };
+            coords.push(cx + shift.0);
+            coords.push(cy + shift.1);
+        });
+        counts.push((coords.len() - start) / 2);
+    }
+    (coords, counts)
 }
 
-/// Writes thumbnail RGBA bytes (`out_len` must be `w * h * 4`).
+/// Draws a flattened document as `w * h` pixels into `out`. `kind` 0 is the RGBA thumbnail
+/// (4 bytes per pixel), 1 the rotated RGB565 preview (2 bytes per pixel). A document with no
+/// geometry gives a white image. Returns 0 or a negated `studio3_doc` status.
 ///
 /// # Safety
 ///
-/// See `run_byte_ffi`.
+/// The shape pointers follow the rules of `cutline_core_studio3_doc_bounds`; `out` must hold
+/// `out_len` writable bytes.
 #[no_mangle]
-pub unsafe extern "C" fn cutline_core_thumbnail_rgba(
+pub unsafe extern "C" fn cutline_core_studio3_image(
+    n_subpaths: usize,
+    sub_counts: *const u64,
+    sub_closed: *const u8,
+    n_vertices: usize,
+    v_flags: *const u8,
+    n_coords: usize,
     coords: *const f64,
-    coords_len: usize,
-    counts: *const usize,
-    counts_len: usize,
+    kind: u8,
     w: usize,
     h: usize,
-    width: f64,
     out: *mut u8,
     out_len: usize,
 ) -> i32 {
-    crate::ffi_guard(ERR_INTERNAL, || {
-        unsafe {
-            run_byte_ffi(
-                coords,
-                coords_len,
-                counts,
-                counts_len,
-                out,
-                out_len,
-                |c, n, o| thumbnail_rgba(c, n, w, h, width, o),
-            )
+    crate::ffi_guard(-doc::STATUS_INTERNAL, || unsafe {
+        if out.is_null() {
+            return -doc::STATUS_NULL_PTR;
         }
-    })
-}
-
-/// Writes preview RGB565 bytes (`out_len` must be `w * h * 2`).
-///
-/// # Safety
-///
-/// See `run_byte_ffi`.
-#[no_mangle]
-pub unsafe extern "C" fn cutline_core_preview_rgb565(
-    coords: *const f64,
-    coords_len: usize,
-    counts: *const usize,
-    counts_len: usize,
-    w: usize,
-    h: usize,
-    width: f64,
-    out: *mut u8,
-    out_len: usize,
-) -> i32 {
-    crate::ffi_guard(ERR_INTERNAL, || {
-        unsafe {
-            run_byte_ffi(
-                coords,
-                coords_len,
-                counts,
-                counts_len,
-                out,
-                out_len,
-                |c, n, o| preview_rgb565(c, n, w, h, width, o),
-            )
+        if kind > 1 {
+            return -doc::STATUS_INVALID_INPUT;
+        }
+        let Some(size) = w.checked_mul(h).and_then(|n| n.checked_mul(if kind == 0 { 4 } else { 2 })) else {
+            return -doc::STATUS_OVERFLOW;
+        };
+        if size > doc::MAX_OUTPUT_BYTES {
+            return -doc::STATUS_OVERFLOW;
+        }
+        if size != out_len {
+            return -doc::STATUS_INVALID_INPUT;
+        }
+        let shape = match doc::validate_shape(n_subpaths, sub_counts, sub_closed, n_vertices, v_flags, n_coords, coords) {
+            Ok(s) => s,
+            Err(code) => return code,
+        };
+        let out = slice::from_raw_parts_mut(out, out_len);
+        let subs = doc::quantize(&shape);
+        let Some(bounds) = doc::bounds_inner(&subs) else {
+            out.fill(255);
+            return doc::STATUS_OK;
+        };
+        let size = (w as f64, h as f64);
+        let result = if kind == 0 {
+            // Measured on sample 02's edges (1.5 px profiles at 38.914 and 509.896): scale =
+            // (512 - 3.64) / extent, centered, then 0.28 px up and left.
+            let (coords, counts) = fitted_lines(&subs, bounds, size, false, 3.64, (-0.28, -0.28));
+            thumbnail_rgba(&coords, &counts, w, h, 1.5, out)
+        } else {
+            // Fitted by a grid search over samples 02-08: scale to (w - 1, h - 1), a quarter pixel left.
+            let (coords, counts) = fitted_lines(&subs, bounds, size, true, 1.0, (-0.25, 0.0));
+            preview_rgb565(&coords, &counts, w, h, 0.75, out)
+        };
+        match result {
+            Ok(()) => doc::STATUS_OK,
+            Err(ERR_OVERFLOW) => -doc::STATUS_OVERFLOW,
+            Err(_) => -doc::STATUS_INVALID_INPUT,
         }
     })
 }
@@ -542,7 +545,6 @@ mod hostile_tests {
     fn mismatched_lengths_and_nulls_return_errors() {
         let coords = [0.0_f64, 0.0, 1.0, 1.0];
         let mut out = [0.0_f64; 4];
-        let mut bytes = [0_u8; 16];
         unsafe {
             let counts = [3_usize];
             assert_eq!(
@@ -563,14 +565,26 @@ mod hostile_tests {
                 cutline_core_line_coverage(ptr::null(), 4, counts.as_ptr(), 1, 2, 2, 1.0, out.as_mut_ptr(), 4),
                 ERR_INVALID_ARG
             );
-            assert_eq!(
-                cutline_core_thumbnail_rgba(coords.as_ptr(), 4, counts.as_ptr(), 1, 2, 2, f64::NAN, bytes.as_mut_ptr(), 16),
-                ERR_INVALID_ARG
-            );
-            assert_eq!(
-                cutline_core_preview_rgb565(coords.as_ptr(), 4, counts.as_ptr(), 1, 2, 2, 1.0, bytes.as_mut_ptr(), 16),
-                ERR_INVALID_ARG
-            );
         }
+    }
+
+    #[test]
+    fn image_checks_its_arguments_and_draws_an_empty_document_white() {
+        let (counts, closed, flags) = ([2_u64], [0_u8], [0_u8; 2]);
+        let coords = [1.0, 1.0, 6.0, 6.0];
+        let mut out = [0_u8; 8 * 8 * 4];
+        let mut run = |n: usize, coords: &[f64; 4], kind, w, len| unsafe {
+            let (v, c) = if n == 0 { (0, 0) } else { (2, 4) };
+            let rc = cutline_core_studio3_image(n, counts.as_ptr(), closed.as_ptr(), v, flags.as_ptr(), c,
+                                                coords.as_ptr(), kind, w, 8, out.as_mut_ptr(), len);
+            (rc, out[..len].iter().all(|&b| b == 255))
+        };
+        assert_eq!(run(1, &coords, 0, 8, 256), (doc::STATUS_OK, false));
+        assert_eq!(run(0, &coords, 0, 8, 256), (doc::STATUS_OK, true));
+        assert_eq!(run(1, &coords, 1, 8, 128).0, doc::STATUS_OK);
+        assert_eq!(run(1, &coords, 2, 8, 128).0, -doc::STATUS_INVALID_INPUT);
+        assert_eq!(run(1, &coords, 0, 8, 128).0, -doc::STATUS_INVALID_INPUT);
+        assert_eq!(run(1, &coords, 0, usize::MAX, 256).0, -doc::STATUS_OVERFLOW);
+        assert_eq!(run(1, &[f64::NAN, 1.0, 6.0, 6.0], 0, 8, 256).0, -doc::STATUS_NON_FINITE);
     }
 }

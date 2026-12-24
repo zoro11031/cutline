@@ -25,4 +25,9 @@ case "$(uname -s)" in
         ;;
 esac
 
-cp "${target_dir}/${lib_name}" "${dest_dir}/${lib_name}"
+# Replace the library by rename. Copying over it in place crashes any running
+# Cutline that has it loaded; after a rename, that process keeps the old file.
+staged="${dest_dir}/${lib_name}.$$"
+trap 'rm -f "${staged}"' EXIT
+cp "${target_dir}/${lib_name}" "${staged}"
+mv -f "${staged}" "${dest_dir}/${lib_name}"

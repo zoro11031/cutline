@@ -139,6 +139,16 @@ bytes are checked, but no cutter has done them yet:
   stream-verified (2026-12-02). No sheet with marks this close to the edge
   has been scanned, so whether the Cameo's sensor finds them, and where the
   blade lands, is open. Try it on plain paper first.
+- **Tiled Print & Cut sheets** (added 2026-12-24, never cut-tested): each sheet
+  has the same marks and scan command as an ordinary Print & Cut page, and its
+  printed page and command stream were checked offline. Open: whether every
+  sheet of a set registers, and how closely the cuts and the print of
+  neighboring sheets line up when they are joined. The corner brackets that
+  `cutline tile` draws are a guide for the eye. They have no filled square and
+  their lines are 0.2 mm, under the 0.5 mm Cutline uses for printed marks, so
+  do not register on them.
+- **Matrix Copy** (added 2026-12-24, never cut-tested): every copy is decoded
+  and measured like any other path. No sheet of copies has been cut.
 - **Staged Passes**: checked by decoding the settings on each cut. Sequences
   of three or more stages and per-stage blade depth changes behind **Allow
   different blade depths (advanced)** have not been hardware-verified. The
@@ -212,11 +222,20 @@ bytes are checked, but no cutter has done them yet:
   (2026-12-03; with a line color's cut switched off, 2026-12-05), but none has been
   cut, and only that Studio version was used. Export Studio3 File from Design
   (2026-12-08) goes through the same writer, but no exported design has been
-  opened in Studio yet.
+  opened in Studio yet. That includes Score lines (2026-12-24), saved with
+  cutting off in a line color of their own: Studio has not been seen listing
+  that color in Send, and how it stores a scoring action is not known. It also
+  includes placed images (2026-12-24): their records match Studio 5.0.556.1's
+  own, but Studio has not opened a file with an image Cutline wrote.
 - **Registration marks in exported `.studio3` files** (2026-12-11): written
   into all three page-setup copies at the offsets read from ten Studio
   5.0.556.1 saves, and read back by Cutline's own reader. Studio has not yet
   opened a file with marks Cutline wrote.
+- **Sketch and stipple fills** (2026-12-24): the lines and dots, with and
+  without the outline, are checked in decoded jobs. None has been drawn or cut.
+- **Rhinestones** (2026-12-24): the number, diameter and spacing of the holes
+  are checked in decoded jobs. No template has been cut, and no hole size has
+  been tried with real stones.
 - **Kerf** (2026-12-10): compensated outlines are checked in decoded jobs and,
   for StencilCraft documents, against StencilCraft's own outlines (within
   0.009 mm on straight-sided shapes). No compensated cut has been measured.
