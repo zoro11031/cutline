@@ -6027,6 +6027,8 @@ class TestQtDesignEditor(unittest.TestCase):
         design.text_style_buttons["bold"].click()
         self.assertTrue(design.project.shapes[0].text.bold)
         self.assertNotEqual(design.project.shapes[0].contours, lettering.contours)
+        design.text_style_buttons["underline"].click()
+        self.assertTrue(design.project.shapes[0].text.underline)
         design.char_spacing.setValue(200)
         self.assertEqual(design.project.shapes[0].text.char_spacing, 200)
         self.assertGreater(design.project.shapes[0].width, lettering.width)
