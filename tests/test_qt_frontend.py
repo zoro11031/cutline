@@ -3754,6 +3754,58 @@ worker, = set(threading.enumerate()) - before
             self.assertIsNotNone(window.bundle)
             self.assertEqual(len(window.bundle.rows), len(plan.sheets))
 
+    def test_matrix_copy_repeats_the_job_and_gives_it_back(self):
+        from cutline import matrix_copy
+
+        window = self.window
+        self.assertFalse(window.matrix_copy_action.isEnabled(), "the card layout has nothing to copy")
+        self.assertIsNone(window.open_matrix_copy())
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 20, 20, 30, 40),))
+        window.use_artwork(project.artwork("Cut"), "part.svg", kind=qt_gui.sources.CUT_FILE)
+        self.assertTrue(window.matrix_copy_action.isEnabled())
+        self.assertTrue(window.controls["registration"].isChecked())
+        window.skip.setText("0")
+
+        dialog = window.open_matrix_copy()
+        dialog.show()
+        self.assertTrue(dialog.marks_note.isVisible())
+        self.assertFalse(dialog.remove_button.isVisible())
+        dialog.columns.setValue(9)
+        self.assertFalse(dialog.apply_button.isEnabled(), "nine columns run off the sheet")
+        dialog.columns.setValue(3)
+        dialog.apply_button.click()
+        self.assertEqual(window.job.blocked, [])
+        self.assertEqual(len(window.job.paths), 6)
+        self.assertEqual(len(window.artwork.paths), 1, "Edit in Design still opens one")
+        self.assertFalse(window.controls["registration"].isChecked())
+        self.assertIn("3 × 2", window.matrix_copy_button.text())
+
+        window.controls["registration"].setChecked(True)
+        self.assertIn(matrix_copy.REGISTRATION_ERROR, window.job.blocked)
+        window.controls["registration"].setChecked(False)
+
+        dialog = window.open_matrix_copy()
+        dialog.fill.setChecked(True)
+        self.assertFalse(dialog.columns.isEnabled())
+        dialog.apply_button.click()
+        self.assertGreater(len(window.job.paths), 6)
+        window.open_matrix_copy().remove_button.click()
+        self.assertEqual(len(window.job.paths), 1)
+        self.assertTrue(window.controls["registration"].isChecked(), "the scan it turned off is back on")
+
+        dialog = window.open_matrix_copy()
+        dialog.fill.setChecked(False)
+        dialog.columns.setValue(1)
+        dialog.rows.setValue(1)
+        dialog.apply_button.click()
+        self.assertTrue(window.controls["registration"].isChecked(), "one copy leaves the scan on")
+        self.assertIsNone(window.matrix_copy)
+
+        window.open_matrix_copy().apply_button.click()
+        self.assertGreater(len(window.job.paths), 1)
+        window.use_artwork(project.artwork("Cut"), "next.svg", kind=qt_gui.sources.CUT_FILE)
+        self.assertIsNone(window.matrix_copy, "another file is not copied unasked")
+        self.assertTrue(window.controls["registration"].isChecked())
 
     def test_every_send_palette_command_runs(self):
         window = self.window

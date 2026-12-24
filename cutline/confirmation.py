@@ -118,6 +118,8 @@ def build_send_confirmation(
 
     # 2. Settings next
     settings.append(plan.grid.describe())
+    if plan.copies:
+        settings.append(f"Matrix Copy: {plan.copies.describe()}")
     if plan.action_groups:
         settings.append("\n".join(f"{i + 1}. {group.key} · {group.describe()}"
                                   for i, group in enumerate(plan.action_groups)))
