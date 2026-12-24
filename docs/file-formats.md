@@ -174,8 +174,10 @@ Cutline cuts. Line color, width and fill carry over, Cut and None become cut
 on or off per line color, hidden objects and layers stay out, and a no-cut
 layer's objects go uncut. Score lines go with cutting off, in a line color no
 other object uses, and the export names that color so the scoring action can be
-chosen in Studio's Send (see [Score lines](#score-lines-2026-12-24)). A line
-color both cut and not cut, objects
+chosen in Studio's Send (see [Score lines](#score-lines-2026-12-24)). An outline
+that a sketch or stipple fill leaves out goes uncut. An uncut object with no line
+color gets an unused one when a cut object needs black, and the export says so. A
+line color set on both cut and uncut objects, objects
 above or left of the page, and mats other than the CAMEO 12×12 and 12×24 are
 refused by name. Placed images go in stacking order, turned and flipped, with
 their image effects applied. One with a cut outline goes as Cutline prints it: a
@@ -730,7 +732,7 @@ text (see Text).
 StencilCraft has no field for Page Setup's registration marks (its only
 registration setting prints its own sheet, 12 mm larger than the board on every
 side; see Registration marks), line styles, shadows or the cutting mat, and
-sketch fills are saved as their outlines only. They are not written, and the save's notes name each one (Save As in both windows,
+sketch fills are saved as their outlines only, set not to cut when the fill leaves the outline out. They are not written, and the save's notes name each one (Save As in both windows,
 `cutline export`); a dashed or dotted line is written solid.
 
 ### Round trips
