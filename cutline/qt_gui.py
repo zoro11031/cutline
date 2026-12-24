@@ -2415,6 +2415,9 @@ class Window(QMainWindow):
             self.message("Open a Studio3 or .2mf file, or send from Design first. "
                          "A .2mf keeps materials.")
             return
+        elif (project is not None and self.job is not None and not twomf.is_stencilcraft(design)
+              and (shown := self.job_project(self.job)) != project):
+            design, project = None, shown   # the sheet, mat or marks were changed in Send
         preset, settings = self.current_holder_profile()
         preset = replace(preset, settings=asdict(settings))
         mode = self.rendered_group_mode if self.artwork is not None else "simple"
@@ -4592,10 +4595,17 @@ class Window(QMainWindow):
             return False
         return True
 
+    def design_registration(self, plan):
+        """The marks a design drawn from Send's job gets. Matrix Copy turns the mark scan off
+        for the job, not for the design."""
+        if not (plan.registration or self.copies_hid_marks):
+            return None
+        return editor_model.Registration.from_marks(plan.marks)
+
     def job_project(self, plan, *, blank=False):
         """Send's job as a design: its sheet, mat and marks, and its cut paths as shapes. A .2mf
         open in Send gives the shapes and layers of the design inside it, not its cut paths."""
-        registration = editor_model.Registration.from_marks(plan.marks) if plan.registration else None
+        registration = self.design_registration(plan)
         if not blank and (packaged := self.packaged_project()) is not None:
             return replace(packaged, width=plan.grid.sheet_w_mm, height=plan.grid.sheet_h_mm,
                            registration=registration, mat=plan.mat)
@@ -4636,7 +4646,7 @@ class Window(QMainWindow):
         """What job_project draws a design from. The same key draws the same design."""
         if plan is None:
             return None
-        registration = editor_model.Registration.from_marks(plan.marks) if plan.registration else None
+        registration = self.design_registration(plan)
         return (self.artwork if self.artwork is not None else plan.paths, plan.grid.sheet_w_mm,
                 plan.grid.sheet_h_mm, registration, plan.mat)
 

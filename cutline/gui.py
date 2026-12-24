@@ -4306,6 +4306,9 @@ class Window(Adw.ApplicationWindow):
         elif (design is None and project is None) or artwork is not self.imported:
             self.toast("Open a Studio3 or .2mf file, or send from Design.")
             return
+        elif (project is not None and self.job is not None and not twomf.is_stencilcraft(design)
+              and (shown := self.job_project(self.job)) != project):
+            design, project = None, shown   # the sheet, mat or marks were changed in Send
         preset, settings = self.current_holder_profile()
         preset = replace(preset, settings=asdict(settings))
         mode = self._active_send_mode()
@@ -4425,12 +4428,19 @@ class Window(Adw.ApplicationWindow):
             return False
         return True
 
+    def design_registration(self, plan):
+        """The marks a design drawn from Send's job gets. Matrix Copy turns the mark scan off
+        for the job, not for the design."""
+        from .editor_model import Registration
+
+        return Registration.from_marks(plan.marks) if plan.registration or self.copies_hid_marks else None
+
     def job_project(self, plan, *, blank=False):
         """Send's job as a design: its sheet, mat and marks, and its cut paths as shapes. A .2mf
         open in Send gives the shapes and layers of the design inside it, not its cut paths."""
-        from .editor_model import Project, Registration, card_shapes, editable_import
+        from .editor_model import Project, card_shapes, editable_import
 
-        registration = Registration.from_marks(plan.marks) if plan.registration else None
+        registration = self.design_registration(plan)
         if not blank and (packaged := self.packaged_project()) is not None:
             return replace(packaged, width=plan.grid.sheet_w_mm, height=plan.grid.sheet_h_mm,
                            registration=registration, mat=plan.mat)
@@ -4466,9 +4476,7 @@ class Window(Adw.ApplicationWindow):
         """What job_project draws a design from. The same key draws the same design."""
         if plan is None:
             return None
-        from .editor_model import Registration
-
-        registration = Registration.from_marks(plan.marks) if plan.registration else None
+        registration = self.design_registration(plan)
         return (self.imported if self.imported is not None else plan.paths, self.template_shapes,
                 plan.grid.sheet_w_mm, plan.grid.sheet_h_mm, registration, plan.mat)
 
@@ -4524,7 +4532,7 @@ class Window(Adw.ApplicationWindow):
         except ValueError as error:
             self.toast(str(error))
             return
-        self.give_design(project, plan, follows=not blank, own_tab=True)
+        self.give_design(project, plan, follows=not blank, own_tab=not self.design_untouched())
         self.show_workspace(False)
         if problem := editor_model.unsaveable(project):   # a cut file's page may be longer than a design's
             self.design.show_message(f"This design cannot be saved. {problem}", level="warning")
