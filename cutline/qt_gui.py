@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
                                QWidget)
 
 from . import (actions, bluetooth, bundle, config, confirmation, corner_test, debug_log, editor_model, geometry, graphtec, importer, job,
-               layout_presets, linux_usb, materials, preset_files, presets, regmarks, sheet, sources, starting_guide, template, testcut, toolpath,
+               layout_presets, linux_usb, materials, matrix_copy, preset_files, presets, regmarks, sheet, sources, starting_guide, template, testcut, toolpath,
                transport, twomf)
 from . import calibration as machine_calibration
 from .desktop_help import (BLADE_VALUE_TEXT, CALIBRATE, CONTROL_HELP, CUT_PROBLEMS, CUT_SETTINGS, DIAL_IN, MACHINE_CALIBRATION, QUIT_BUSY,
@@ -159,6 +159,8 @@ class Window(QMainWindow):
         self.exported_design = None  # (bundle path, design project) from Design's last Print & Cut export
         self.pdf = self.bundle = self.sheet_token = self.report = None
         self.bundle_row_error = None
+        self.matrix_copy = self.last_matrix_copy = None   # copies in this job, and the last ones applied
+        self.copies_hid_marks = False   # applying them turned the mark scan off
         self.bundle_checked = self.loading = False
         self.sending = self.checking_status = False
         self.pdf_check_state = sheet.RegistrationDecision.NONE
@@ -432,6 +434,7 @@ class Window(QMainWindow):
         files.addSeparator()
         # The same two choices as Send's "What to cut", by the same names.
         command(files, "Edit in Design", self.edit_in_design)
+        self.matrix_copy_action = command(files, "Matrix Copy…", self.open_matrix_copy)
         self.reset_layout_action = command(files, "Use Card Layout", self.reset_artwork)
         files.addSeparator()
         command(files, "Export Cut Templates…", self.export_job)
@@ -484,6 +487,7 @@ class Window(QMainWindow):
             PaletteCommand("Open File…", "File", self.open_any, "Ctrl+O", "svg dxf pdf zip 2mf"),
             PaletteCommand("Open Print File…", "File", self.open_sheet, "", "pdf sheet"),
             PaletteCommand("Check PDF Marks", "Printed Sheet", self.measure_sheet, "", "registration align"),
+            PaletteCommand("Matrix Copy…", "Send", self.open_matrix_copy, "", "repeat grid rows columns fill page"),
             PaletteCommand("Toggle Tool Path", "View", self.toolpath_toggle.click, "", "preview animation"),
             PaletteCommand("Dial In a Material…", "Cutter", self.open_material_guide, "", "test pass stock"),
             PaletteCommand("Calibrate Cutter…", "Cutter", self.open_machine_calibration, "", "offset distance"),
@@ -745,6 +749,9 @@ class Window(QMainWindow):
         self.draw_in_design_btn = button("Edit in Design", self.edit_in_design)
         self.draw_in_design_btn.setToolTip("Open active cut paths in Design")
         source.actions(self.open_artwork_button, self.draw_in_design_btn)
+        self.matrix_copy_button = source.push(matrix_copy.button_label(None), self.open_matrix_copy)
+        self.matrix_copy_button.setToolTip("Cut the whole job several times on one sheet, in rows and columns")
+        self.matrix_copy_button.hide()
         # Shown only when there is something else to go back from.
         self.use_generated = source.push("Use Card Layout", self.reset_artwork)
         self.use_generated.setToolTip("Use generated card layout")
@@ -2304,6 +2311,7 @@ class Window(QMainWindow):
     def use_artwork(self, drawing, label, send_mode="simple", group_defaults=None, *, kind=None,
                     group_overrides=None):
         self.artwork = drawing
+        self.set_matrix_copy(None, restore_marks=kind != sources.DESIGN)   # a design brings its own setting
         self.group_overrides = group_overrides or {}
         self.source_kind = kind or (sources.CARD if drawing is None else sources.CUT_FILE)
         self.source_name = label
@@ -2332,6 +2340,49 @@ class Window(QMainWindow):
                 {name: name for name in drawing.colors()} if drawing else {})}, "")
             self.select("send_mode", send_mode)
         self.change_group_mode(keep=False)
+
+    def can_matrix_copy(self):
+        return self.artwork is not None and self.bundle is None and not self.tuning and not self.settings_locked()
+
+    def set_matrix_copy(self, copies, *, restore_marks=True):
+        """Copies are cut without the mark scan. Taking them away turns it back on if they turned it off."""
+        copies = matrix_copy.in_force(copies)
+        marks = self.controls["registration"]
+        with self.editing():
+            if copies and marks.isChecked():
+                self.copies_hid_marks = True
+                marks.setChecked(False)
+            elif not copies:
+                if self.copies_hid_marks and restore_marks:
+                    marks.setChecked(True)
+                self.copies_hid_marks = False
+        self.matrix_copy = copies
+        self.last_matrix_copy = copies or self.last_matrix_copy
+
+    def open_matrix_copy(self):
+        """Repeat the whole job in rows and columns on the sheet."""
+        from .qt_matrix_copy import MatrixCopyDialog
+
+        if not self.can_matrix_copy():
+            self.message("Open a cut file or send a design first. Printed sheets cannot be copied.")
+            return None
+        options = self.job_options()
+
+        def chosen(copies):
+            if not self.can_matrix_copy():
+                return
+            self.set_matrix_copy(copies)
+            with self.editing():
+                self.skip.clear()   # the numbers belonged to the paths as they were
+            self.rebuild()
+
+        dialog = self.matrix_copy_dialog = MatrixCopyDialog(
+            options["imported"], job.sheet_size_mm(**options), self, active=self.matrix_copy is not None,
+            options=matrix_copy.starting_options(self.last_matrix_copy, self.matrix_copy),
+            registration=options["registration"])
+        dialog.chosen.connect(chosen)
+        dialog.open()
+        return dialog
 
     def change_group_mode(self, keep=True):
         if keep and self.loading:
@@ -2433,7 +2484,8 @@ class Window(QMainWindow):
         options.update(imported=artwork, sheet=config.DEFAULT_SHEET if source_sheet == "Document Size" else source_sheet,
                        portrait=portrait if type(portrait) is bool else None, skip=skip,
                        use_document_page=source_sheet == "Document Size", offset_mm=(self.cal_x.value(), self.cal_y.value()),
-                       send_mode=mode, assignments=self.group_assignments() if mode != "simple" else ())
+                       send_mode=mode, assignments=self.group_assignments() if mode != "simple" else (),
+                       copies=self.matrix_copy)
         if holder_profiles and mode != "simple":
             options["holder_profiles"] = self.holder_state.profiles(*self.current_holder_profile())
         self.kerf_built = options["holder_kerf"] = self.kerf_state.settings(
@@ -2976,6 +3028,10 @@ class Window(QMainWindow):
         self.reset_layout_action.setEnabled(can_reset)
         self.use_generated.setEnabled(can_reset)
         self.use_generated.setVisible(self.artwork is not None or self.bundle is not None)
+        self.matrix_copy_action.setEnabled(self.can_matrix_copy())
+        self.matrix_copy_button.setEnabled(self.can_matrix_copy())
+        self.matrix_copy_button.setVisible(self.artwork is not None and self.bundle is None)
+        self.matrix_copy_button.setText(matrix_copy.button_label(self.matrix_copy))
         self.back_to_send.setText("Exit Material Test")
         self.back_to_send.setVisible(self.tuning)
         self.guide_send.setVisible(self.tuning)

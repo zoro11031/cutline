@@ -21,7 +21,7 @@ import dataclasses
 import pathlib
 import math
 
-from . import actions, config, geometry, graphtec, layout_presets, presets, regmarks, template, toolpath, verify
+from . import actions, config, geometry, graphtec, layout_presets, matrix_copy, presets, regmarks, template, toolpath, verify
 
 
 @dataclasses.dataclass
@@ -71,6 +71,8 @@ class Job:
     end_feed_mm: float = 0.0
     send_mode: str = "simple"
     action_groups: tuple[actions.CutGroup, ...] = ()
+    # Matrix Copy's rows and columns. The paths above already hold every copy.
+    copies: matrix_copy.Layout | None = None
 
     # ---- reporting ---------------------------------------------------
     @property
@@ -188,6 +190,7 @@ class Job:
             ("Grid", self.grid.describe()),
             ("Source", "imported file" if self.grid.engine == "imported"
              else "generated layout"),
+            *([("Matrix Copy", self.copies.describe())] if self.copies else []),
             ("Card", f"{self.grid.card.width_mm:g} x "
                      f"{self.grid.card.height_mm:g} mm, "
                      f"{self.grid.card.radius_mm:g} mm corners"),
@@ -226,6 +229,18 @@ def unused_start_notes(start_offset_mm, min_start_y_mm) -> tuple[str, ...]:
 _USE_PRESET_DEPTH = object()
 
 
+def sheet_size_mm(*, imported=None, use_document_page=False, sheet=config.DEFAULT_SHEET, card=config.DEFAULT_CARD,
+                  portrait=None, engine="scm", mark_inset_mm=None, mark_insets_mm=None, **_other):
+    """(width, height) of the sheet `build` lays these same options out on."""
+    if use_document_page and imported is not None and imported.page_size_mm:
+        return tuple(imported.page_size_mm)
+    if portrait is not None or engine == "centered":
+        return geometry.sheet(sheet).size(bool(portrait))
+    inset = max(mark_insets_mm) if mark_insets_mm else mark_inset_mm
+    grid = geometry.scm_layout(sheet, card, None, config.DEFAULT_MARK_INSET_MM if inset is None else inset)
+    return grid.sheet_w_mm, grid.sheet_h_mm
+
+
 def build(sheet: str = config.DEFAULT_SHEET,
           card: str = config.DEFAULT_CARD,
           portrait: bool | None = None,
@@ -259,11 +274,15 @@ def build(sheet: str = config.DEFAULT_SHEET,
           scan_offset_mm: tuple[float, float] | None = None,
           start_offset_mm: tuple[float, float] | None = None,
           min_start_y_mm: float | None = None,
-          start_shift_mm: tuple[float, float] | None = None) -> Job:
+          start_shift_mm: tuple[float, float] | None = None,
+          copies: matrix_copy.Options | None = None) -> Job:
     """Build and check a job.  Raises only on things that cannot be reported.
 
     `holder_kerf` maps a tool holder to the kerf (kerf.Setting) its cuts are compensated
-    for: imported and Design paths only, never the generated card layout."""
+    for: imported and Design paths only, never the generated card layout.
+
+    `copies` repeats imported paths in rows and columns. Everything after it, `skip` and the
+    checks included, sees each copy as paths of its own."""
     device = graphtec.device_by_name(cutter)
     preset = presets.get(preset_name, cutter)
     requested = dataclasses.replace(preset.cut_settings(), **(blade_options or {}))
@@ -294,6 +313,15 @@ def build(sheet: str = config.DEFAULT_SHEET,
             raise ValueError(f"Set each separate inset from 0 to {regmarks.MAX_INSET_MM:g} mm.")
         # The layout clears the largest inset; the marks then sit at each side's own.
         mark_insets_mm, mark_inset_mm = (sides[0], sides[1], sides[2], sides[3]), max(sides)
+
+    copied = None
+    if copies is not None:
+        if imported is None:
+            raise ValueError("Matrix Copy needs an opened cut file or a design.")
+        copied = matrix_copy.arrange(imported, copies, sheet_size_mm(
+            imported=imported, use_document_page=use_document_page, sheet=sheet, card=card, portrait=portrait,
+            engine=engine, mark_inset_mm=mark_inset_mm, mark_insets_mm=mark_insets_mm))
+        imported = matrix_copy.apply(imported, copied)
 
     groups = ()
     kerf_notes = []
@@ -423,6 +451,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
         if registration:
             off += imported_page_errors(imported, grid)
             off += inkscape_registration_errors(imported, device)
+            off += matrix_copy.registration_errors(copied)
     skip = tuple(sorted({i for i in skip if 0 <= i < grid.count}))
     skipped = frozenset(skip)
     if radius_mm is not None and imported is None:
@@ -605,7 +634,7 @@ def build(sheet: str = config.DEFAULT_SHEET,
                auto_search=auto_search, mat=mat, end_position=end_position, end_feed_mm=end_feed_mm,
                send_mode=send_mode, action_groups=groups, scan_offset_mm=job.scan_offset_mm,
                start_shift_mm=job.start_shift_mm, start_offset_mm=job.start_offset_mm,
-               min_start_y_mm=0.0 if registration else min_start_y)
+               min_start_y_mm=0.0 if registration else min_start_y, copies=copied)
 
 
 def _with_kerf(paths, holder_kerf, holder, notes, context=()):

@@ -20,7 +20,7 @@ import math
 import unittest
 from unittest import mock
 
-from cutline import (actions, presets, ble, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet, sketch, stipple,
+from cutline import (actions, presets, ble, calibration, config, corner_test, design_tools, importer, materials, matrix_copy, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet, sketch, stipple,
                          starting_guide, stencilcraft, sticker_print, testcut, tooling, transport, twomf, studio3_export, verify)
 
 
@@ -420,6 +420,10 @@ CASES += (
 )
 
 CASES += (
+    (matrix_copy, "registration_errors", lambda _layout: [], "copies of a job that scans marks are cut",
+     ["tests.test_guards.TestMatrixCopyRegistration"]),
+    (matrix_copy, "registration_errors", lambda _layout: ["refused"], "every registered job refused as a copy",
+     ["tests.test_guards.TestMatrixCopyRegistration"]),
     (editor_model, "unsaveable", lambda *a: "", "every project written, whether it opens again or not",
      ["tests.test_guards.TestUnopenableProjectGuard"]),
     (editor_model, "unsaveable", lambda *a: "refused", "every project refused",
