@@ -315,8 +315,8 @@ preset to create the design immediately.
 ![New Design with the Letter preset selected](../screenshots/new-design.png)
 
 **File → Open…** (Ctrl+O) opens a Cutline design (`.scc-template`), a `.2mf`
-package, or artwork: SVG, DXF, Silhouette Studio `.studio3`, PDF, Ai, EPS or
-StencilCraft `.stencilcraft`. **File → Import…** adds the same files to the
+package, or artwork: SVG, DXF, Silhouette Studio `.studio3`, PDF, Ai, EPS,
+ROBO Master `.gsd` or StencilCraft `.stencilcraft`. **File → Import…** adds the same files to the
 open design. Files can also be dropped on the canvas. A PDF with several pages
 asks which page to use. **Open Recent** lists the last 10 designs.
 
@@ -760,6 +760,7 @@ File types Cutline reads and writes:
 | Ai, EPS | Design | |
 | Images (PNG, JPEG, WebP, BMP, TIFF, GIF) | Design (Place Image) | |
 | Silhouette Studio `.studio3` | Design, Send | Design (Export Studio3 File…) |
+| Graphtec ROBO Master and early Silhouette `.gsd` | Design, Send | |
 | StencilCraft `.stencilcraft` | Design, Send | Design (Save As) |
 | `.2mf` package | Design, Send | Send (Save Design and Material as .2mf…) |
 | Print ZIP (PDF with cut file) | Printed Sheet | Design (Export Print & Cut…, Tile Design…) |

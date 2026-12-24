@@ -135,6 +135,79 @@ refused by name. Registration marks, text as text, images, fills other than a
 plain color, and layers are not written yet; the export says which it left
 out.
 
+## GSD drawings
+
+**`.gsd`** is the drawing format of Graphtec ROBO Master and the first
+Silhouette software. `gsd.py` reads it; nothing writes it. No official
+description was found. The record layout and the shape type numbers come from the
+[Inkscape wiki](https://wiki.inkscape.org/wiki/GSD), and the rest was worked out
+from real files (2026-12-24).
+
+### Records
+
+The file starts with `GRAPHTEC PRT&CUT` and a 128-byte header. The number at
+`0x10` was 3 or 6 in the files read, with no difference in the shapes. Records
+follow, little-endian: tag (u16), value type (u8), count (u8), then the values.
+
+| Type | Value |
+|---|---|
+| 0 | None; the count byte is the value |
+| 1, 2, 3 | 8-, 16-, 32-bit integer |
+| 4 | 64-bit float |
+| 5 | Text |
+
+| Tag | Meaning |
+|---|---|
+| `0301` | Number of shapes, without rounded rectangles' corner arcs |
+| `0302`, `0303` | Lower left and upper right of the page |
+| `0400` | Start of a shape |
+| `0401` | Shape type: 0 line, 1 polyline, 4 arc, 5 curve, 6 text, 7 rectangle, 9 rounded rectangle |
+| `0404` | Line color, red in the low byte |
+| `040A` | Point: line ends, rectangle corners, an arc's center and major axis |
+| `040C` | Polyline vertex (x, y, and a third value that was always 0) |
+| `040E`, `0412`, `0417` | Curve control points, knots and degree (always 3) |
+| `0414`, `0415` | Arc start and end parameters in radians; axis ratio |
+| `0416` | 1 for a closed polyline or a whole ellipse |
+| `0440` to `0443` | Corners of the shape's bounds |
+| `0444` | Rotation in degrees, already applied to the coordinates |
+
+Coordinates are millimeters with Y up. Arcs run counterclockwise, and one whose
+end is at or before its start continues into the next turn. An arc's bounds are
+those of the whole ellipse. A rounded rectangle is followed by four arcs with two
+extra points each, where the corner meets the sides. The radius stored beside them
+did not reach the sides in any of the three examples (up to 4 mm off), so the
+corners are drawn through the points instead. No picture of these corners was
+available to compare, so the import asks for them to be checked.
+
+Settings, registration marks and grouping follow the shapes and are not read.
+A record there (`0B05`) is followed by a file name without a tag, so the
+records cannot be walked to the end without treating it separately.
+
+### Method
+
+32 files from two free download sites were read: about 12,000 shapes covering all
+seven types. They are free for personal use but may not be passed on, so they
+are not in the repository and the tests build their own files.
+
+- Three have an SVG of the same design, with as many paths as Cutline joins from
+  the GSD (71, 144 and 57). In two, every end point and control point matches
+  the SVG to 0.0001 mm. In the third the artwork differs by about 3 mm between
+  the two files.
+- Every line, polyline, curve and rectangle fits the bounds stored with it to
+  0.02 mm, and every ellipse to 0.04 mm.
+- Arc direction, rotation and colors were compared by eye with the author's
+  pictures of the same files.
+
+### Limits
+
+- Text is left out and reported. A file with only text is refused.
+- Other shape types, such as placed pictures, and fields not seen in these files
+  are refused by name.
+- No GST file was available, so GST is not read.
+- A shape that lies outside its stored bounds, a wrong shape count, or a record that runs
+  past the end of the file is refused as damage. Files are limited to 20 MiB and
+  100,000 shapes.
+
 ## Writing `.studio3` documents
 
 `cutline/studio3_document.py` writes complete Silhouette Studio 5 documents: any number

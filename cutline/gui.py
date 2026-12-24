@@ -3773,13 +3773,14 @@ class Window(Adw.ApplicationWindow):
             return
         dialog = Gtk.FileDialog(title="Open Cut Template")
         filt = Gtk.FileFilter()
-        filt.set_name("Cut templates (SVG, DXF, Studio3, 2MF, StencilCraft)")
+        filt.set_name("Cut templates (SVG, DXF, GSD, Studio3, 2MF, StencilCraft)")
         filt.add_pattern("*.svg")
         filt.add_pattern("*.SVG")
         filt.add_pattern("*.dxf")
         filt.add_pattern("*.DXF")
         filt.add_pattern("*.studio3")
         filt.add_pattern("*.STUDIO3")
+        filt.add_suffix("gsd")
         filt.add_suffix("2mf")
         filt.add_suffix("stencilcraft")
         filters = Gio.ListStore.new(Gtk.FileFilter)
@@ -3837,7 +3838,7 @@ class Window(Adw.ApplicationWindow):
         elif target == "cut":
             self.load_artwork_file(path)
         else:
-            self.toast(f"Cannot open {path.name}. Use a design, SVG, DXF, Studio3, AI, EPS, "
+            self.toast(f"Cannot open {path.name}. Use a design, SVG, DXF, GSD, Studio3, AI, EPS, "
                        "PDF, or Print & Cut ZIP.")
 
     def edit_in_design(self):

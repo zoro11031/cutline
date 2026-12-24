@@ -335,8 +335,8 @@ slightly past the cut line to avoid white borders from small alignment shifts.
 ### Open and import other files
 
 **File → Open…** opens Cutline designs (`.scc-template`), `.2mf` packages,
-SVG, DXF, PDF, Silhouette Studio (`.studio3`), Ai, EPS, and StencilCraft
-(`.stencilcraft`) files. When importing an SVG, Cutline reports the scale it
+SVG, DXF, PDF, Silhouette Studio (`.studio3`), Ai, EPS, ROBO Master (`.gsd`),
+and StencilCraft (`.stencilcraft`) files. When importing an SVG, Cutline reports the scale it
 used; verify dimensions before cutting.
 
 ### Layers
