@@ -654,7 +654,7 @@ GLOSSARY = (
                 ("Shear", "Slants the selection by the Horizontal and Vertical angles."),
             )),
         )),
-        ("Replicate, Offset and Nesting", (
+        ("Replicate, Offset, Warp and Nesting", (
             ("Replicate", (
                 ("Method", "Sets how copies are placed: from a preset, in a grid, in a direction, or along a "
                            "path."),
@@ -674,6 +674,12 @@ GLOSSARY = (
                              "outside the shape and a negative value draws it inside."),
                 ("Corners", "Sets how the offset outline turns a corner. Corner keeps corners sharp. "
                             "Round curves them."),
+            )),
+            ("Warp", (
+                ("Style", "Sets the shape the selection is bent into. Arc bends it around a circle, up to a half "
+                          "turn. Arch, Wave and Rise move it up or down along a curve. Dome moves only the top "
+                          "edge, Bowl only the bottom edge and Bulge both. Taper narrows the top."),
+                ("Amount", "Sets how far the selection bends. A negative value bends it the other way."),
             )),
             ("Nesting", (
                 ("Nest in", "Sets where Nest packs the selection. Cut area uses the area the cutter can reach. "

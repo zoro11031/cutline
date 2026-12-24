@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 75.5%** (63 ✅, 25 🟡, 12 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 76.0%** (63 ✅, 26 🟡, 11 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -102,7 +102,7 @@ either frontend is partial.
 | Nesting (Designer / Business) | Both nest to the cut area or a selected border with padding and None, 180° (Studio's Maintain Grain), 90°, or 45° rotations; groups and texts stay whole (Maintain Groups, Whole Words); both draw the nested positions dashed before Nest is applied; no non-destructive Media Layout preview or Interlock Shapes | 🟡 |
 | Text Style: fonts, size, bold, italic, underline, spacing, justification | Both set font, size, bold, italic, alignment, character and line spacing, and box width (Qt in the Text section of Properties, GTK in the text dialog); no underline, mixed inline styles, or draggable wrap box | 🟡 |
 | Text on a path | Both have Text to Path (offset and start) and Release Path; Qt also adjusts offset and start live in Text Style | ✅ |
-| Text warp | — | ❌ |
+| Text warp | Both warp the selected text and shapes together with Path → Warp…: Arc, Arch, Dome, Bowl, Bulge, Wave, Rise, or Taper by an amount from -100 to 100%, drawn dashed before it is applied; warped text becomes a path and cannot be retyped; no draggable warp grid or cone warp for tumblers | 🟡 |
 | Line and fill color | Cut and Fill in Properties; fills print on the Print & Cut sheet with placed images, in stacking order | ✅ |
 | Pattern and gradient fills | Cut and Fill in both: a linear gradient from the fill color to an end color at an angle, or a pattern tiled from an image at a chosen width; shown on the canvas and printed on the Print & Cut sheet | ✅ |
 | Shadow: offset, color, transparency (Designer edition) | Cut and Fill in both: X and Y offset, color, and opacity; shown under filled shapes and images and printed on the Print & Cut sheet; never cut | ✅ |

@@ -2378,6 +2378,28 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertTrue(all(shape in design.project.shapes for shape in moved), 'Nest placed what it previewed')
         design.panel_windows['nesting'].close()
 
+    def test_warp_applies_what_it_previewed_as_one_undo_step(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 60, 10), editor_model.Shape('Ellipse', 100, 40, 20, 20))
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects((0, 1))
+        design.open_panel('warp')
+        first = design.preview()
+        self.assertEqual(len(first), 2)
+        design.warp_style.set_selected(5)
+        design.warp_amount.set_value(-80)
+        moved = design.preview()
+        self.assertNotEqual(moved, first)
+        self.assertEqual(design.project.shapes, shapes, 'a preview never enters the design')
+        design.warp_button.emit('clicked')
+        self.assertEqual(design.project.shapes, moved)
+        self.assertEqual(design.preview(), (), 'no preview right after Apply')
+        design.history.undo()
+        self.assertEqual(design.project.shapes, shapes)
+        design.panel_windows['warp'].close()
+
     def test_undo_and_redo_follow_shift_whatever_caps_lock_does(self):
         from gi.repository import Gdk
         win = self.make_window()

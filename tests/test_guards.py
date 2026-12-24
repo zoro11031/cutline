@@ -1312,6 +1312,18 @@ class TestLockedObjectGuard(unittest.TestCase):
         self.assertEqual(out, shapes)
 
 
+class TestWarpImageGuard(unittest.TestCase):
+    def test_a_placed_image_refuses_the_warp_and_its_absence_does_not(self):
+        from cutline import sticker_assets, warp
+        photo = editor_model.Shape("Sticker", 0, 0, 10, 10, sticker=sticker_assets.Sticker("", "photo.png"))
+        shapes = (editor_model.Shape("Rectangle"), photo)
+        with self.assertRaisesRegex(ValueError, "Placed images"):
+            warp.warp_selection(shapes, (0, 1), "arch", 50)
+        out, _made = warp.warp_selection(shapes, (0,), "arch", 50)
+        self.assertNotEqual(out[0], shapes[0])
+        self.assertIs(out[1], photo)
+
+
 class TestLayerDropGuard(unittest.TestCase):
     """Objects dragged in the Layers panel never land on a hidden or locked layer."""
 

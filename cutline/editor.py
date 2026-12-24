@@ -18,6 +18,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
                            segment_measurement, stretch_factor)
 from .desktop_help import CONTROL_HELP, DESIGN_HELP, GLOSSARY_TITLE, LAYER_HELP
 from . import gtk_regmarks, gtk_stencilcraft
+from . import warp
 from .editor_canvas import DesignCanvas, draw_strokes
 from .editor_model import (ACTIONS, ALIGNMENTS,
                            History, Registration, Shape,
@@ -455,6 +456,7 @@ class DesignWorkspace:
             ('page', 'Page Setup', self.page_panel, True),
             ('transform', 'Transform', self.transform_panel, True),
             ('offset', 'Offset', self.offset_panel, True),
+            ('warp', 'Warp', self.warp_panel, True),
             ('replicate', 'Replicate', self.replicate_panel, True),
             ('modify', 'Path Operations', self.modify_panel, True),
             ('trace', 'Trace', self.trace_panel, True),
@@ -687,7 +689,7 @@ class DesignWorkspace:
             self.inspector_stack.set_visible_child_name(key)
             self.panel_heading.set_label(self.panel_titles.get(key, 'Properties'))
             self.panel_back_button.set_visible(key != 'properties')
-            self.operation_key = key if key in ('offset', 'replicate', 'nesting') else None
+            self.operation_key = key if key in ('offset', 'warp', 'replicate', 'nesting') else None
             if not self.dock.get_visible():
                 self.set_sidebar_visible(True, persist=False)
             self._sync_panel_rail()
@@ -1531,6 +1533,28 @@ class DesignWorkspace:
         self.offset_internal_button = self.button(buttons, 'Internal Offset', lambda *_: self.apply_offset(internal=True))
         inspector.append(buttons)
 
+    def warp_panel(self, inspector):
+        inspector.append(Gtk.Label(label=design_tools.WARP_HINT, xalign=0, wrap=True,
+                                   css_classes=['dim-label', 'caption']))
+        style = Gtk.Box(spacing=6)
+        style.append(Gtk.Label(label='Style', xalign=0, hexpand=True))
+        self.warp_style = Gtk.DropDown.new_from_strings(list(warp.STYLES.values()))
+        self.warp_style.update_property([Gtk.AccessibleProperty.LABEL], ['Style'])
+        style.append(self.warp_style)
+        inspector.append(style)
+        self.warp_amount = self.spin(inspector, 'Amount (%)', -100, 100, warp.DEFAULT_AMOUNT, step=5, digits=0)
+        slider = Gtk.Scale(adjustment=self.warp_amount.get_adjustment(), draw_value=False)
+        slider.update_property([Gtk.AccessibleProperty.LABEL], ['Amount (%)'])
+        inspector.append(slider)
+        self.warp_button = self.button(inspector, 'Apply Warp', lambda *_: self.apply_warp())
+        self.warp_button.add_css_class('suggested-action')
+        self.warp_preview = self.preview_check(inspector, (self.warp_style, self.warp_amount))
+
+    def apply_warp(self):
+        function, args, kwargs = self.operation_call('warp')
+        self.hold_preview()
+        self.apply_transform(function, *args, **kwargs)
+
     def apply_offset(self, *, internal=False):
         if not self.selected_indices():
             return
@@ -2026,6 +2050,7 @@ class DesignWorkspace:
                     lambda name=operation: self.modify_shapes(name))
         command(paths, 'Path Operations…', 'path-operations', lambda: self.open_panel('modify'))
         command(paths, 'Offset…', 'offset', self.offset_selection)
+        command(paths, 'Warp…', 'warp', lambda: self.open_panel('warp'))
         command(paths, 'Simplify', 'simplify', lambda: self.convert_selection(True), '<Control>j')
         command(paths, 'Convert to Path', 'convert', self.convert_selection)
         basic = Gio.Menu()
@@ -2090,6 +2115,7 @@ class DesignWorkspace:
             PaletteCommand('Open Page Setup', 'Panel', self.open_page_setup, '', 'media mat registration marks'),
             PaletteCommand('Open Transform', 'Panel', lambda: self.open_panel('transform'), '', 'scale rotate shear move'),
             PaletteCommand('Open Offset', 'Panel', lambda: self.open_panel('offset'), '', 'outline inset contour'),
+            PaletteCommand('Open Warp', 'Panel', lambda: self.open_panel('warp'), '', 'arc arch bulge wave bend text'),
             PaletteCommand('Open Replicate', 'Panel', lambda: self.open_panel('replicate'), '', 'grid copy mirror fill'),
             PaletteCommand('Open Path Operations', 'Panel', lambda: self.open_panel('modify'), '', 'weld subtract boolean'),
             PaletteCommand('Open Trace', 'Panel', lambda: self.open_panel('trace'), '', 'image sticker vectorize'),
@@ -2575,6 +2601,9 @@ class DesignWorkspace:
                 return None
             amount, corners = fields
             return editor_model.offset_copies, (amount.get_value(), ('corner', 'round')[corners.get_selected()]), {}
+        if key == 'warp':
+            return warp.warp_selection, (list(warp.STYLES)[self.warp_style.get_selected()],
+                                         self.warp_amount.get_value()), {}
         if key == 'nesting':
             return transforms.nest_selection, (
                 list(transforms.NEST_AREAS)[self.nest_area.get_selected()],
@@ -2605,11 +2634,11 @@ class DesignWorkspace:
             'rotate': self.path_rotate.get_active()}
 
     def preview_state(self):
-        """What the docked Offset, Replicate or Nest panel would run now, or None."""
+        """What the docked Offset, Warp, Replicate or Nest panel would run now, or None."""
         key = self._active_panel
-        if key not in ('offset', 'replicate', 'nesting') or not self.dock.get_visible():
+        if key not in ('offset', 'warp', 'replicate', 'nesting') or not self.dock.get_visible():
             return None
-        check = {'offset': self.offset_preview, 'replicate': self.replicate_preview,
+        check = {'offset': self.offset_preview, 'warp': self.warp_preview, 'replicate': self.replicate_preview,
                  'nesting': self.nest_preview}[key]
         selection = tuple(self.selected_indices())
         if not (check and check.get_active() and selection):
@@ -2623,7 +2652,7 @@ class DesignWorkspace:
         self._preview_armed = self.project.shapes
 
     def preview(self):
-        """The shapes the open Offset, Replicate or Nest window would add or
+        """The shapes the open Offset, Warp, Replicate or Nest window would add or
         move, drawn dashed on the canvas. Never part of the project."""
         state = self.preview_state()
         if state is None:
@@ -3713,7 +3742,7 @@ class DesignWorkspace:
         for name in ('paste', 'paste-front'):
             self.menu_actions.lookup_action(name).set_enabled(bool(self.clipboard))
         self.replicate_button.set_sensitive(bool(indices))
-        for widget in (self.preset_button, self.direction_button, self.nest_button):
+        for widget in (self.preset_button, self.direction_button, self.nest_button, self.warp_button):
             widget.set_sensitive(bool(indices))
         self.path_button.set_sensitive(len(indices) >= 2)
         can_group = (len(indices) >= 2 and
