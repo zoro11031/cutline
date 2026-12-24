@@ -2456,13 +2456,14 @@ class TestDesignWorkspace(unittest.TestCase):
         parts = design.text_dialog_parts
         parts['bold'].set_active(True)
         parts['italic'].set_active(True)
+        parts['underline'].set_active(True)
         parts['align'].set_selected(1)
         parts['char_spacing'].set_value(150)
         parts['line_spacing'].set_value(120)
         parts['wrap'].set_value(30)
         parts['apply'].emit('clicked')
         spec = design.project.shapes[0].text
-        self.assertEqual((spec.bold, spec.italic, spec.align), (True, True, 'center'))
+        self.assertEqual((spec.bold, spec.italic, spec.underline, spec.align), (True, True, True, 'center'))
         self.assertEqual((spec.char_spacing, spec.line_spacing, spec.wrap_mm), (150, 120, 30))
         self.assertEqual(spec.value, 'Hi there')
 

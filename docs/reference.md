@@ -212,15 +212,16 @@ Layers take effect in Send when **Send By** is set to **Layer**.
 ### Text
 
 Choose the **Type** tool and click the page, or choose **Object → Add or Edit
-Text…**. The **Text Style** section of Properties sets the font, bold and
-italic, size in points (72 pt is about 25 mm), justification, character and
+Text…**. The **Text Style** section of Properties sets the font, bold, italic
+and underline, size in points (72 pt is about 25 mm), justification, character and
 line spacing, and a box width at which lines wrap.
 
 **Path → Text to Path** sets selected text along a selected line or shape.
 **Offset** lifts the text above the line or drops it below, and **Start** sets
 where along the path it begins. **Release Path** takes the text off the path.
 
-Text cuts as the outlines of its letters.
+Text cuts as the outlines of its letters. An underline is joined to the letters
+it crosses, so they cut as one outline.
 
 ### Paths
 

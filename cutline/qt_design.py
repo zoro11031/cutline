@@ -2804,7 +2804,8 @@ class Design(QWidget):
         panel.layout_.addWidget(self.font_list)
 
         self.text_style_buttons = {}
-        for key, label, tip in (("bold", "B", "Bold"), ("italic", "I", "Italic")):
+        for key, label, tip in (("bold", "B", "Bold"), ("italic", "I", "Italic"),
+                                ("underline", "U", "Underline")):
             widget = self.dock_button(label, self.apply_text_style)
             widget.setCheckable(True)
             widget.setAccessibleName(tip)
@@ -2851,7 +2852,8 @@ class Design(QWidget):
             bold=self.text_style_buttons["bold"].isChecked(), italic=self.text_style_buttons["italic"].isChecked(),
             align=self.text_align.currentData(), char_spacing=self.char_spacing.value(),
             line_spacing=self.line_spacing.value(), wrap_mm=self.wrap_width.value(),
-            path=base.path if base else (), path_offset=self.path_offset.value(), path_start=self.path_start.value())
+            path=base.path if base else (), path_offset=self.path_offset.value(), path_start=self.path_start.value(),
+            underline=self.text_style_buttons["underline"].isChecked())
 
     def show_text_settings(self, spec):
         prev, self.loading = self.loading, True
@@ -2861,6 +2863,7 @@ class Design(QWidget):
         self.text_size.setValue(spec.size_mm * self.POINTS_PER_MM)
         self.text_style_buttons["bold"].setChecked(spec.bold)
         self.text_style_buttons["italic"].setChecked(spec.italic)
+        self.text_style_buttons["underline"].setChecked(spec.underline)
         self.text_align.setCurrentIndex(self.text_align.findData(spec.align))
         self.char_spacing.setValue(spec.char_spacing)
         self.line_spacing.setValue(spec.line_spacing)

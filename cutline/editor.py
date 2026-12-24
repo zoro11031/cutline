@@ -1614,13 +1614,16 @@ class DesignWorkspace:
         self.text_bold.update_property([Gtk.AccessibleProperty.LABEL], ['Bold'])
         self.text_italic = Gtk.ToggleButton(label='I', tooltip_text='Italic')
         self.text_italic.update_property([Gtk.AccessibleProperty.LABEL], ['Italic'])
+        self.text_underline = Gtk.ToggleButton(label='U', tooltip_text='Underline')
+        self.text_underline.update_property([Gtk.AccessibleProperty.LABEL], ['Underline'])
         self.text_align = Gtk.DropDown.new_from_strings(['Left', 'Center', 'Right'])
         self.text_align.set_hexpand(True)
         self.text_align.update_property([Gtk.AccessibleProperty.LABEL], ['Alignment'])
         self.text_bold.connect('toggled', self.apply_text_panel_style)
         self.text_italic.connect('toggled', self.apply_text_panel_style)
+        self.text_underline.connect('toggled', self.apply_text_panel_style)
         self.text_align.connect('notify::selected', self.apply_text_panel_style)
-        for widget in (self.text_bold, self.text_italic, self.text_align):
+        for widget in (self.text_bold, self.text_italic, self.text_underline, self.text_align):
             style_row.append(widget)
         inspector.append(style_row)
         self.text_size = self.spin(inspector, 'Size (pt)', 3, 283, 28.3, step=1, digits=1)
@@ -1649,6 +1652,7 @@ class DesignWorkspace:
             size_mm=round(self.text_size.get_value() / POINTS_PER_MM, 3),
             bold=self.text_bold.get_active(),
             italic=self.text_italic.get_active(),
+            underline=self.text_underline.get_active(),
             align=editor_model.TEXT_ALIGNMENTS[self.text_align.get_selected()],
             char_spacing=self.text_char_spacing.get_value(),
             line_spacing=self.text_line_spacing.get_value(),
@@ -2368,11 +2372,12 @@ class DesignWorkspace:
         styles = Gtk.Box(spacing=12)
         bold = Gtk.CheckButton(label='Bold', active=bool(spec and spec.bold))
         italic = Gtk.CheckButton(label='Italic', active=bool(spec and spec.italic))
+        underline = Gtk.CheckButton(label='Underline', active=bool(spec and spec.underline))
         align = Gtk.DropDown.new_from_strings(['Left', 'Center', 'Right'])
         align.update_property([Gtk.AccessibleProperty.LABEL], ['Alignment'])
         align.set_selected(editor_model.TEXT_ALIGNMENTS.index(spec.align) if spec
                            else self.type_align.get_selected())
-        for widget in (bold, italic, align):
+        for widget in (bold, italic, underline, align):
             styles.append(widget)
         form.append(styles)
         char_spacing = self.spin(form, 'Character spacing (%)', 10, 500, spec.char_spacing if spec else 100,
@@ -2391,7 +2396,7 @@ class DesignWorkspace:
             text = buffer.get_text(*buffer.get_bounds(), False)
             style = dict(family=families[fonts.get_selected()],
                          size_mm=round(size.get_value() / POINTS_PER_MM, 3),
-                         bold=bold.get_active(), italic=italic.get_active(),
+                         bold=bold.get_active(), italic=italic.get_active(), underline=underline.get_active(),
                          align=editor_model.TEXT_ALIGNMENTS[align.get_selected()],
                          char_spacing=char_spacing.get_value(), line_spacing=line_spacing.get_value(),
                          wrap_mm=wrap.get_value())
@@ -2410,8 +2415,8 @@ class DesignWorkspace:
         button = Gtk.Button(label='Apply' if spec else 'Add', css_classes=['suggested-action'])
         button.connect('clicked', apply)
         header.pack_end(button)
-        self.text_dialog_parts = dict(dialog=dialog, value=value, bold=bold, italic=italic, align=align,
-                                      char_spacing=char_spacing, line_spacing=line_spacing, wrap=wrap,
+        self.text_dialog_parts = dict(dialog=dialog, value=value, bold=bold, italic=italic, underline=underline,
+                                      align=align, char_spacing=char_spacing, line_spacing=line_spacing, wrap=wrap,
                                       apply=button)
         dialog.present(self.parent)
         value.grab_focus()
@@ -3804,6 +3809,7 @@ class DesignWorkspace:
                     self.text_font.set_selected(self.text_panel_families.index(text_spec.family))
                 self.text_bold.set_active(bool(text_spec.bold))
                 self.text_italic.set_active(bool(text_spec.italic))
+                self.text_underline.set_active(bool(text_spec.underline))
                 self.text_align.set_selected(editor_model.TEXT_ALIGNMENTS.index(text_spec.align))
                 self.text_size.set_value(round(text_spec.size_mm * POINTS_PER_MM, 1))
                 self.text_char_spacing.set_value(text_spec.char_spacing)
