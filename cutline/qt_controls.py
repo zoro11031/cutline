@@ -331,12 +331,16 @@ QToolButton[role="panelHeaderAction"]:focus {
     border-color: @accent;
 }
 QFrame#designDocument { border: 0; }
-QTabBar[role="document"]::tab {
-    padding: 6px 14px;
+QTabBar#designTabs { background: @toolbar; }
+QTabBar#designTabs::tab {
+    padding: 6px 10px;
     border: 0;
-    border-bottom: 2px solid @accent;
-    background: @chrome;
+    border-right: 1px solid @hairline;
+    border-bottom: 2px solid transparent;
+    background: @toolbar;
 }
+QTabBar#designTabs::tab:selected { background: @chrome; border-bottom-color: @accent; }
+QTabBar#designTabs::tab:hover:!selected, QTabBar#designTabs::tab:focus { background: @hover_surface; }
 QLabel[role="panelTitle"] { font-size: @panel_title_pt; font-weight: 650; padding: 2px 0; }
 QToolButton[role="sendSection"] {
     font-size: @panel_title_pt;
