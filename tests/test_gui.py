@@ -2868,6 +2868,84 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(design.project.shapes, shapes)
         design.panel_windows['rhinestone'].close()
 
+    def test_single_stones_are_placed_and_removed_by_clicking(self):
+        from gi.repository import Gdk
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 60, 40),)
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects((0,))
+        design.open_panel('rhinestone')
+        design.stone_single.set_active(True)
+        self.assertFalse(design.stone_button.get_sensitive())
+        self.assertEqual(design.preview(), ())
+        gesture = mock.Mock()
+        gesture.get_current_event_state.return_value = Gdk.ModifierType(0)
+        with mock.patch.object(design.canvas, 'viewport', return_value=(0, 0, 2)):
+            def click(x, y, presses=1):
+                design.pick_polygon_point(gesture, presses, 2*x, 2*y)
+                design.drag_begin(gesture, 2*x, 2*y)
+                self.assertIsNone(design.drag)
+
+            click(60, 60)
+            click(100, 60)
+            self.assertEqual(design.selected_indices(), (0,))
+            self.assertEqual(design.project.shapes[0], shapes[0])
+            self.assertEqual(len(design.project.shapes[1].contours), 2)
+            click(103, 60)
+            self.assertEqual(len(design.project.shapes[1].contours), 2, 'too close')
+            click(100, 60, presses=2)
+            self.assertEqual(len(design.project.shapes[1].contours), 2, 'a double-click counts once')
+            click(100, 60)
+            self.assertEqual(len(design.project.shapes[1].contours), 1)
+            self.assertTrue(design.canvas_key(None, Gdk.KEY_Escape, 0, 0))
+        self.assertFalse(design.stone_single.get_active())
+        self.assertTrue(design.stone_button.get_sensitive())
+        for leave in (lambda: design.open_panel('offset'),
+                      lambda: design.tool.set_selected(design.tools.index('Rectangle'))):
+            design.open_panel('rhinestone')
+            design.stone_single.set_active(True)
+            leave()
+            self.assertFalse(design.stone_single.get_active())
+
+    def test_own_stones_and_patterns_in_the_rhinestones_panel(self):
+        from cutline import rhinestone
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 60, 40),)
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects((0,))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(gui.config, 'CONFIG_DIR', Path(folder)):
+            design.open_panel('rhinestone')
+            self.assertFalse(design.stone_delete.get_sensitive(), 'standard sizes stay')
+            design.stone_new.emit('clicked')
+            dialog = design.stone_dialog
+            self.assertFalse(dialog.get_response_enabled('save'))
+            dialog.name.set_text('Pearl')
+            dialog.stone.set_value(4)
+            self.assertEqual(dialog.hole.get_value(), 4.5)
+            self.assertTrue(dialog.get_response_enabled('save'))
+            dialog.emit('response::save', 'save')
+            self.assertEqual(rhinestone.saved_stones(), {'Pearl': (4.0, 4.5)})
+            design.stone_pattern_add.emit('clicked')
+            design.stone_size.set_selected(0)
+            design.stone_pattern_add.emit('clicked')
+            self.assertIn('Pearl, SS6', design.stone_pattern_label.get_label())
+            shown = design.preview()
+            design.stone_button.emit('clicked')
+            self.assertEqual(design.project.shapes, shown)
+            self.assertEqual([shape.name for shape in shown[1:]], ['Pearl rhinestones', 'SS6 rhinestones'])
+            design.stone_pattern_clear.emit('clicked')
+            self.assertEqual(design.stone_pattern, ())
+            design.stone_size.set_selected(design.stone_names.index('Pearl'))
+            design.stone_delete.emit('clicked')
+            self.assertEqual(rhinestone.saved_stones(), {})
+            self.assertEqual(design.stone_hole.get_value(), 3.3)
+
     def test_undo_and_redo_follow_shift_whatever_caps_lock_does(self):
         from gi.repository import Gdk
         win = self.make_window()

@@ -6,8 +6,9 @@ import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 
-from cutline import design_tools, editor_model as em, geometry, job, rhinestone, verify
+from cutline import config, design_tools, editor_model as em, geometry, job, rhinestone, verify
 
 BOX = em.Shape("Rectangle", 20, 20, 50, 40)
 FRAME = em.compound_shape([[(10, 10), (90, 10), (90, 60), (10, 60)], [(30, 25), (70, 25), (70, 45), (30, 45)]])
@@ -136,6 +137,124 @@ class TestStonesInADesign(unittest.TestCase):
             for box in boxes:
                 self.assertAlmostEqual(box.w, 3.3, delta=0.11)
                 self.assertAlmostEqual(box.h, 3.3, delta=0.11)
+
+
+PATTERN = (("SS16", 4.5), ("SS6", 2.6), ("SS6", 2.6))
+
+
+class TestPatterns(unittest.TestCase):
+    def test_mixed_sizes_keep_the_spacing_and_stay_inside(self):
+        for shape, place in itertools.product(SHAPES, rhinestone.PLACES):
+            with self.subTest(shape=shape.kind, place=place):
+                out, holes = stones((shape,), pattern=PATTERN, place=place)
+                self.assertGreaterEqual(least_gap(holes), 0.5 - 1e-4)
+                self.assertEqual(set(rhinestone.count(out)), set(PATTERN))
+                rings = [path.points for path in shape.paths()]
+                for x, y, d in holes if place != "edge" else ():
+                    self.assertEqual(sum(geometry.point_in_polygon((x, y), ring) for ring in rings) % 2, 1)
+                    self.assertGreater(min(geometry.point_to_polyline_distance((x, y), ring, True)
+                                           for ring in rings), d / 2 - 0.02)
+
+    def test_the_stones_repeat_in_the_order_of_the_pattern(self):
+        _out, holes = stones((em.Shape("Line", 10, 10, 150, 0),), pattern=PATTERN)
+        widths = [round(d, 1) for _x, _y, d in sorted(holes)]
+        self.assertGreater(len(widths), 20)
+        self.assertEqual(widths, [PATTERN[i % 3][1] for i in range(len(widths))])
+
+    def test_each_size_is_an_object_and_they_move_together(self):
+        out, _holes = stones((BOX,), pattern=PATTERN)
+        self.assertEqual([shape.name for shape in out[1:]], ["SS16 rhinestones", "SS6 rhinestones"])
+        self.assertIsNotNone(out[1].group)
+        self.assertEqual(out[1].group, out[2].group)
+
+    def test_rows_are_centered(self):
+        square = em.Shape("Rectangle", 20, 20, 60, 60)
+        for pattern in ((), PATTERN[:2]):
+            _out, holes = stones((square,), pattern=pattern, place="linear")
+            left, right = min(x for x, _y, _d in holes) - 20, 80 - max(x for x, _y, _d in holes)
+            self.assertLess(abs(left - right), 4)
+
+    def test_a_job_decodes_to_the_holes_of_each_size(self):
+        out, holes = stones((HEART,), pattern=PATTERN)
+        built = job.build(imported=em.artwork(out, 216, 279), use_document_page=True, registration=False,
+                          preset_name="Plain paper test")
+        self.assertFalse(built.blocked)
+        widths = sorted(box.w for box in verify.decode(built.stream).path_bboxes())
+        self.assertEqual(len(widths), len(holes))
+        for got, want in zip(widths, sorted(hole[2] for hole in holes)):
+            self.assertAlmostEqual(got, want, delta=0.11)
+
+
+class TestSingleStones(unittest.TestCase):
+    def click(self, shapes, point, layer=None, **settings):
+        project = em.Project(216, 279, tuple(shapes))
+        return rhinestone.click(project, point, rhinestone.Settings(**settings), layer)
+
+    def test_clicks_add_stones_to_one_object_for_each_size(self):
+        shapes, moved = self.click((BOX,), (100, 100))
+        self.assertEqual(moved, (0,))
+        shapes, _moved = self.click(shapes, (110, 100))
+        self.assertEqual(len(shapes), 2)
+        shapes, _moved = self.click(shapes, (120, 100), size="SS6", hole_mm=2.6)
+        self.assertEqual(len(shapes), 3)
+        self.assertEqual(rhinestone.count(shapes), {("SS10", 3.3): 2, ("SS6", 2.6): 1})
+        for hole, x in zip(rhinestone.holes(shapes[1]), (100, 110)):
+            self.assertLess(math.dist(hole[:2], (x, 100)), 1e-6)
+        self.assertEqual(shapes[0], BOX, "the shape under a stone keeps its action")
+
+    def test_a_click_on_a_stone_removes_it_and_the_last_takes_the_object(self):
+        shapes, _moved = self.click((BOX,), (100, 100))
+        shapes, _moved = self.click(shapes, (110, 100))
+        shapes, moved = self.click(shapes, (101, 100))
+        self.assertEqual((len(rhinestone.holes(shapes[1])), moved), (1, (0, 1)))
+        shapes, moved = self.click((*shapes, OVAL), (110, 100))
+        self.assertEqual((shapes, moved), ((BOX, OVAL), (0, None, 1)))
+
+    def test_a_click_removes_one_stone_of_an_edge(self):
+        out, holes = stones((BOX,))
+        shapes, _moved = self.click(out, holes[3][:2])
+        self.assertEqual(len(rhinestone.holes(shapes[1])), len(holes) - 1)
+        self.assertEqual(shapes[1].name, out[1].name)
+
+    def test_the_layer_chosen_gets_its_own_object(self):
+        first = replace(self.click((), (100, 100))[0][0], layer="One")
+        project = em.Project(216, 279, (first,), layers=(em.Layer("One"), em.Layer("Two")))
+        for layer, objects in (("One", 1), ("Two", 2), (None, 1)):
+            shapes, _moved = rhinestone.click(project, (120, 100), rhinestone.Settings(), layer)
+            self.assertEqual(len(shapes), objects)
+
+
+class TestOwnStones(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patcher = mock.patch.object(config, "CONFIG_DIR", Path(folder.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_stone_is_saved_changed_and_deleted(self):
+        config.save_settings({"kept": 1})
+        self.assertEqual(rhinestone.save_stone("  Pearl   4 ", 4, 4.4), "Pearl 4")
+        self.assertEqual(rhinestone.sizes(), {**rhinestone.SIZES, "Pearl 4": (4.0, 4.4)})
+        self.assertEqual(rhinestone.size_labels()["Pearl 4"], "Pearl 4 (4 mm)")
+        rhinestone.save_stone("pearl 4", 4, 4.6)
+        self.assertEqual(rhinestone.saved_stones(), {"pearl 4": (4.0, 4.6)})
+        rhinestone.delete_stone("pearl 4")
+        self.assertEqual(rhinestone.sizes(), rhinestone.SIZES)
+        self.assertEqual(config.load_settings()["kept"], 1)
+
+    def test_its_holes_are_counted_by_name(self):
+        out, holes = stones((BOX,), size="Pearl 4", hole_mm=4.4)
+        self.assertEqual(rhinestone.count(out), {("Pearl 4", 4.4): len(holes)})
+
+    def test_damaged_settings_are_skipped(self):
+        good = {"name": "Pearl", "stone_mm": 4, "hole_mm": 4.4}
+        for raw in (None, 3, {"a": 1}, [None, 4, {}, {**good, "name": 5}, {**good, "hole_mm": "x"},
+                                       {**good, "stone_mm": 10**400}, {**good, "hole_mm": 1}, {**good, "name": "SS6"}]):
+            config.save_settings({"rhinestones": raw})
+            self.assertEqual(rhinestone.saved_stones(), {})
+        config.save_settings({"rhinestones": [None, good]})
+        self.assertEqual(rhinestone.saved_stones(), {"Pearl": (4.0, 4.4)})
 
 
 if __name__ == "__main__":
