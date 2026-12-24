@@ -269,7 +269,8 @@ it crosses, so they cut as one outline.
 the page. Placed images print on the Print & Cut sheet and are not cut.
 
 - **Image Effects** changes brightness, contrast, saturation and hue. The
-  original is kept, and tracing reads the original.
+  original is kept, and tracing reads the original. In the Qt window, the image
+  changes as a slider is dragged, and one drag is one undo step.
 - **Trace…** makes cut lines from an image. Choose **Select Trace Area** and
   drag over the part to trace, or trace the whole image. **Threshold** sets how
   dark a pixel must be to be traced, **High pass filter** traces the edges

@@ -1961,6 +1961,7 @@ class Design(QWidget):
         self.center_on_page_actions = []
         self.reference = model.CENTER_REFERENCE
         self.refreshing_effects = False  # true while the Image Effects fields follow the selection
+        self._effect_drag = None         # during an Image Effects drag: (the design it last made, the selection)
         self.device = device
         self.loading = False
         self._restoring_ui = True
@@ -3687,6 +3688,8 @@ class Design(QWidget):
         self.effect_fields = {}
         for field, label, low, high in IMAGE_EFFECTS:
             spin = form.number(label, 0, low, high, 5, 0, lambda field=field: self.change_effect(field), slider=True)
+            spin.slider.sliderPressed.connect(lambda: setattr(self, "_effect_drag", (None, ())))
+            spin.slider.sliderReleased.connect(lambda: setattr(self, "_effect_drag", None))
             self.effect_fields[field] = spin
         self.effects_reset = self.dock_button("Reset Effects", self.reset_effects)
         panel.row(self.effects_reset)
@@ -3700,12 +3703,24 @@ class Design(QWidget):
         if self.refreshing_effects or len(selection) != 1 or not self.project.shapes[selection[0]].sticker:
             return
         index = selection[0]
+        # One drag is one undo step: each value replaces the one before it, unless something
+        # else changed the design or the selection since.
+        dragging = self._effect_drag is not None
+        dragged = (dragging and self.history.current is self._effect_drag[0]
+                   and self._effect_drag[1] == tuple(selection))
+        if dragged:
+            self.history.current = self.history.past.pop()
         shape = self.project.shapes[index]
         sticker = replace(shape.sticker, **{field: int(self.effect_fields[field].value())})
         if sticker != shape.sticker:
             shapes = list(self.project.shapes)
             shapes[index] = replace(shape, sticker=sticker)
             self.commit_shapes(shapes, (index,))
+            if dragging:
+                self._effect_drag = (self.history.current, tuple(selection))
+        elif dragged:
+            self.refresh((index,))      # dragged back to where it started
+            self._effect_drag = (None, ())
 
     def reset_effects(self):
         selection = self.selection()
