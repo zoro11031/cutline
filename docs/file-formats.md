@@ -520,6 +520,13 @@ the file name `unknown`; the writer uses the second form, with random digits, wh
 - Every shape takes the template's layer and its material, action and tool settings; line color,
   width, fill and cut on/off come from its Style. Text is not written; registration marks are
   written only in the three-mark pattern with Card Maker's 5 mm square.
+- The document's list of what it uses (the `@all :` block, the eighth in the root block) stays as in the
+  template: one black line and no fill. In Studio's own files it names the line colors (`@line:`), fill colors
+  (`@fill:`), and, when there are images, `@noli:` and `@text:` for no line and a picture fill. Studio rebuilds
+  it: two colored rectangles written with the template's list opened in 5.0.414, and its save listed their
+  colors. That has not been seen with an image. No sample settles the order of more than two colors.
+- With registration marks on, Studio's saved cut commands also hold the mark search. The written ones hold only
+  the shapes. (Both compared 2026-12-24.)
 - Only Studio 5.0.414 was studied, and no written document has been cut on a cutter.
 
 ## StencilCraft documents
