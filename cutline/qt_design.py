@@ -29,6 +29,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
 from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
                         draw_path, pen, rect)
 from . import qt_regmarks, qt_stencilcraft
+from . import warp
 from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, OriginGrid, Tasks, ToggleSwitch,
                           ToolStrip, UI_TOKENS, accent_color, align_form_labels, bar, button, design_divider, design_icon,
                           footer_bar_widget, icon_outline, rail_scroll, ribbon_button, set_choices, styled_label,
@@ -2676,6 +2677,7 @@ class Design(QWidget):
                 ("replicate", "Replicate", self.replicate_panel, True),
                 ("modify", "Path Operations", self.modify_panel, True),
                 ("offset", "Offset", self.offset_panel, True),
+                ("warp", "Warp", self.warp_panel, True),
                 ("trace", "Trace", self.trace_panel, True),
                 ("nesting", "Nest", self.nesting_panel, True)):
             panel = dock.add(key, title, window=window)
@@ -3400,6 +3402,22 @@ class Design(QWidget):
         panel.row(self.offset_button, self.internal_offset_button)
         self.offset_preview = self.preview_check(panel, (self.offset_distance, self.offset_join))
 
+    def warp_panel(self, panel):
+        hint = styled_label(design_tools.WARP_HINT, role="caption")
+        hint.setWordWrap(True)
+        panel.layout_.addWidget(hint)
+        form = panel.form()
+        self.warp_style = form.choice("Style", warp.STYLES)
+        self.warp_amount = form.number("Amount (%)", warp.DEFAULT_AMOUNT, -100, 100, 5, 0, slider=True)
+        self.warp_button = self.dock_button("Apply Warp", self.warp_from_panel)
+        panel.row(self.warp_button)
+        self.warp_preview = self.preview_check(panel, (self.warp_style, self.warp_amount))
+
+    def warp_from_panel(self):
+        function, args, kwargs = self.operation_call("warp")
+        self.hold_preview()
+        self.apply_transform(function, *args, **kwargs)
+
     @staticmethod
     def hidden_until_image(panel, hint):
         """Until an image is selected a panel is one line: the controls
@@ -3550,6 +3568,8 @@ class Design(QWidget):
         the canvas preview both run it, so the preview shows the result."""
         if key == "offset":
             return model.offset_copies, (self.offset_distance.value(), self.offset_join.currentData()), {}
+        if key == "warp":
+            return warp.warp_selection, (self.warp_style.currentData(), self.warp_amount.value()), {}
         if key == "nesting":
             return transforms.nest_selection, (self.nest_area.currentData(), self.cut_area()), {
                 "padding": self.nest_padding.value(), "rotations": self.nest_rotations.currentData()}
@@ -3577,9 +3597,10 @@ class Design(QWidget):
         return self.canvas.last_selected if self.canvas.last_selected in selection else selection[-1]
 
     def preview_state(self):
-        """What the active Offset, Replicate or Nest panel would run now, or None."""
+        """What the active Offset, Warp, Replicate or Nest panel would run now, or None."""
         key = self.dock.active_tool_panel()
-        check = {"offset": "offset_preview", "replicate": "replicate_preview", "nesting": "nest_preview"}.get(key)
+        check = {"offset": "offset_preview", "warp": "warp_preview", "replicate": "replicate_preview",
+                 "nesting": "nest_preview"}.get(key)
         selection = tuple(self.selection())
         if not (check and getattr(self, check).isChecked() and selection):
             return None
@@ -3592,7 +3613,7 @@ class Design(QWidget):
         self._preview_armed = self.project.shapes
 
     def preview(self):
-        """The shapes the open Offset, Replicate or Nest window would add or
+        """The shapes the open Offset, Warp, Replicate or Nest window would add or
         move, drawn dashed on the canvas. Never part of the project."""
         state = self.preview_state()
         if state is None:
@@ -4111,6 +4132,7 @@ class Design(QWidget):
         command(paths, "Path Operations…", lambda: self.dock.open("modify"))
         paths.addSeparator()
         command(paths, "Offset…", lambda: self.dock.open("offset"))
+        command(paths, "Warp…", lambda: self.dock.open("warp"))
         command(paths, "Simplify", lambda: self.convert_selection(True), "Ctrl+J")
         command(paths, "Convert to Path", self.convert_selection)
         paths.addSeparator()
@@ -4859,7 +4881,7 @@ class Design(QWidget):
         self.origin_grid.setEnabled(bool(indices))
         for widget in (*self.rotate_buttons.values(), self.rotate_by_button, *self.scale_buttons.values(),
                        self.scale_button, self.shear_button, *self.shear_buttons.values(), self.move_by_button,
-                       self.preset_button, self.direction_button, self.nest_button):
+                       self.preset_button, self.direction_button, self.nest_button, self.warp_button):
             widget.setEnabled(bool(indices))
         self.path_button.setEnabled(len(indices) >= 2)
         image = bool(shape and shape.sticker)
@@ -5469,6 +5491,7 @@ class Design(QWidget):
             PaletteCommand("Open Page Setup", "Panel", self.open_page_setup, "", "media mat registration marks"),
             PaletteCommand("Open Transform", "Panel", lambda: self.dock.open("transform"), "", "scale rotate shear move"),
             PaletteCommand("Open Offset", "Panel", lambda: self.dock.open("offset"), "", "outline inset contour"),
+            PaletteCommand("Open Warp", "Panel", lambda: self.dock.open("warp"), "", "arc arch bulge wave bend text"),
             PaletteCommand("Open Replicate", "Panel", lambda: self.dock.open("replicate"), "", "grid copy mirror fill"),
             PaletteCommand("Open Path Operations", "Panel", lambda: self.dock.open("modify"), "", "weld subtract boolean"),
             PaletteCommand("Open Trace", "Panel", lambda: self.dock.open("trace"), "", "image sticker vectorize"),

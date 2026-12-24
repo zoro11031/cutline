@@ -214,6 +214,10 @@ PANEL_ICONS = {
     "offset": Tool("Offset", "", "Create an outer or inner offset around selected shapes.",
                    (((7, 7), (17, 7), (17, 17), (7, 17), (7, 7)),
                     ((3.5, 3.5), (20.5, 3.5), (20.5, 20.5), (3.5, 20.5), (3.5, 3.5)))),
+    "warp": Tool("Warp", "", "Bend text and shapes into an arc, arch, bulge, or wave.",
+                 (((3, 9), (7.5, 5.5), (12, 4.5), (16.5, 5.5), (21, 9), (21, 19), (16.5, 15.5), (12, 14.5),
+                   (7.5, 15.5), (3, 19), (3, 9)),
+                  ((12, 4.5), (12, 14.5)))),
     "replicate": Tool("Replicate", "", "Duplicate in rows, columns, presets, or along a path.",
                       (((4, 4), (10, 4), (10, 10), (4, 10), (4, 4)),
                        ((14, 4), (20, 4), (20, 10), (14, 10), (14, 4)),
@@ -232,7 +236,7 @@ PANEL_ICONS = {
     "grid": Tool("Grid and Guides", "", "Grid spacing, style, snapping, rulers, and borders.",
                  COMMAND_ICONS["grid"].strokes),
 }
-PANEL_ORDER = ("properties", "page", "transform", "offset", "replicate", "modify", "trace", "nesting", "grid")
+PANEL_ORDER = ("properties", "page", "transform", "offset", "warp", "replicate", "modify", "trace", "nesting", "grid")
 
 def _tool(name):
     return TOOLS[TOOL_NAMES.index(name)]
@@ -725,7 +729,7 @@ SHARED_DESIGN_COMMANDS = frozenset((
     'Select All', 'Send Backward', 'Send to Back', 'Show or Hide Panels', 'Simplify', 'Smart Snapping',
     'Snap to Grid', 'Space Horizontally', 'Space Vertically', 'Star', 'Subtract', 'Subtract All',
     'Switch to Send', 'Text to Path', 'Tool Holder 1', 'Tool Holder 2', 'Trace', 'Trace and Bleed', 'Transform', 'Triangle', 'Undo',
-    'Ungroup', 'Use Current Settings', 'Weld', 'Zoom In', 'Zoom Out',
+    'Ungroup', 'Use Current Settings', 'Warp', 'Weld', 'Zoom In', 'Zoom Out',
 ))
 
 
@@ -750,6 +754,7 @@ def status_line(text):
 
 
 PREVIEW_LABEL = "Show preview"
+WARP_HINT = "Warped text becomes a path and can no longer be retyped."
 # The dashed outline of an operation's result before it is applied: the accent.
 PREVIEW_COLOR = "#4c64ad"
 PATH_OPERATION_HINT = "Select two or more shapes to combine them."
