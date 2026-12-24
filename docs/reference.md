@@ -327,7 +327,7 @@ preset to create the design immediately.
 
 **File → Open…** (Ctrl+O) opens a Cutline design (`.scc-template`), a `.2mf`
 package, or artwork: SVG, DXF, Silhouette Studio `.studio3`, PDF, Ai, EPS,
-ROBO Master `.gsd` or StencilCraft `.stencilcraft`. **File → Import…** adds the same files to the
+ROBO Master `.gsd`, StencilCraft `.stencilcraft`, or embroidery (PES, DST, EXP, JEF, XXX). **File → Import…** adds the same files to the
 open design. Files can also be dropped on the canvas. A PDF with several pages
 asks which page to use. **Open Recent** lists the last 10 designs.
 
@@ -503,7 +503,9 @@ orientation with how many cards fit.
   File** closes it.
 - **PDF page** chooses the page when the PDF has several.
 - **Check PDF Marks** measures the marks in the PDF and compares them with the
-  layout. On the test print they were within 0.03 mm.
+  layout. On the test print they were within 0.03 mm. A mark that matches gets
+  a tick on the sheet. A missing or misplaced mark gets an exclamation mark and
+  a dashed box where the layout puts it.
 - **More Sheet Options** has **Measurement resolution** (150, 200 or 300
   ppi), the resolution Check PDF Marks reads the PDF at.
 - **Save Paired Cut File…** saves the cut file that matches the open print
@@ -729,7 +731,7 @@ Every command goes through the same job builder and checks as the window.
 | `template` | Writes the layout as SVG, DXF and a proof. |
 | `print-settings` | Shows the print layout settings for a sheet Cutline can cut. |
 | `check-sheet` | Measures the marks in a PDF against the layout. |
-| `import` | Reads an SVG, DXF, Studio3 or StencilCraft file and reports what is in it. |
+| `import` | Reads an SVG, DXF, Studio3, StencilCraft or embroidery file and reports what is in it. |
 | `presets` | Lists the materials and where their numbers come from. `--export FILE` writes saved presets to a file; `--import FILE` adds the presets in one. |
 | `materials` | Reads Silhouette's material settings from a Studio installation. |
 | `testcut` | Cuts one test shape per settings combination. |
@@ -800,6 +802,7 @@ File types Cutline reads and writes:
 | PDF | Design (as vectors), Printed Sheet | Calibration and test sheets, Export Print & Cut |
 | Ai, EPS | Design | |
 | Images (PNG, JPEG, WebP, BMP, TIFF, GIF) | Design (Place Image) | |
+| Embroidery (PES, DST, EXP, JEF, XXX) | Design, Send | |
 | Silhouette Studio `.studio3` | Design, Send | Design (Export Studio3 File…) |
 | Graphtec ROBO Master and early Silhouette `.gsd` | Design, Send | |
 | StencilCraft `.stencilcraft` | Design, Send | Design (Save As) |

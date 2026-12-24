@@ -1448,6 +1448,61 @@ class TestLayerDropGuard(unittest.TestCase):
         self.assertEqual(editor_model.drop_objects(unlocked, (0,), "Shut")[0].shapes[1].layer, "Shut")
 
 
+class TestEmbroideryImportGuards(unittest.TestCase):
+    """Firing cases for the embroidery reader: a damaged file is refused, never cut in part."""
+
+    FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "embroidery"
+
+    def load(self, suffix, data):
+        from cutline import importer
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder, "design" + suffix)
+            path.write_bytes(data)
+            return importer.load(path)
+
+    def refused(self, suffix, data, message):
+        from cutline import importer
+        with self.assertRaisesRegex(importer.ImportError_, message):
+            self.load(suffix, data)
+
+    def test_a_file_cut_short_is_refused_at_every_length(self):
+        from cutline import importer
+        # The bytes after the stitches (PES pictures, XXX colors) are not needed to cut.
+        for suffix, start, end in ((".pes", 532, b"\xff\x00"), (".dst", 512, b"\x00\x00\xf3"),
+                                   (".jef", 116, b"\x80\x10"), (".xxx", 256, b"\x7f\x7f\x02\x14")):
+            data = (self.FIXTURES / f"applique{suffix}").read_bytes()
+            stitches_end = data.index(end, start) + len(end)
+            self.assertEqual(len(self.load(suffix, data[:stitches_end]).paths), 4)
+            for length in range(stitches_end):
+                with self.subTest(suffix=suffix, length=length), self.assertRaises(importer.ImportError_):
+                    self.load(suffix, data[:length])
+
+    def test_damaged_stitches_and_headers_are_refused(self):
+        self.refused(".dst", bytes(512) + b"\x01\x00\x00" + b"\x00\x00\xf3", "damaged stitch at byte 512")
+        self.refused(".exp", b"\x05\x05\x05\x05\x05", "ends before its stitches")
+        for suffix, data in ((".exp", b"\x05\x05\x80\x55\x00\x00"),
+                             (".jef", (116).to_bytes(4, "little") + bytes(112) + b"\x80\x55\x00\x00"),
+                             (".xxx", bytes(256) + b"\x7f\x55\x00\x00")):
+            self.refused(suffix, data, "unknown stitch command")
+        self.refused(".jef", (30).to_bytes(4, "little") + bytes(200), "overlap its header")
+        self.refused(".jef", b"\xff" * 200, "thread changes")
+        self.refused(".pes", b"PK\x03\x04" + bytes(600), "not a PES file")
+        self.refused(".pes", b"#PES0060" + b"\xff" * 600, "outside the file")
+        self.refused(".pes", b"#PES0060" + (100).to_bytes(4, "little") + bytes(900), "not where its header says")
+        for suffix in (".pes", ".dst", ".exp", ".jef", ".xxx"):
+            self.refused(suffix, b"", "PES file|before its stitches|no lines|outside the file")
+
+    def test_oversized_files_are_refused(self):
+        from cutline import embroidery
+        stitches = (self.FIXTURES / "applique.exp").read_bytes()
+        for limit, value, message in (("MAX_BYTES", len(stitches) - 1, "size limit"), ("MAX_PATHS", 3, "separate lines"),
+                                      ("MAX_THREADS", 2, "thread changes")):
+            with self.subTest(limit=limit):
+                self.assertEqual(len(self.load(".exp", stitches).paths), 4)
+                with mock.patch.object(embroidery, limit, value):
+                    self.refused(".exp", stitches, message)
+
+
 class TestStencilCraftImportGuards(unittest.TestCase):
     """Firing cases for the StencilCraft reader's refusals: a newer format and an oversized file."""
 

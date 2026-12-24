@@ -5928,9 +5928,9 @@ class TestOpenDialogs(unittest.TestCase):
         filters = dialog.return_value.set_filters.call_args.args[0]
         self.assertEqual(filters.get_n_items(), 1)
         filt = filters.get_item(0)
-        self.assertEqual(filt.get_name(), 'Cut templates (SVG, DXF, GSD, Studio3, 2MF, StencilCraft)')
+        self.assertEqual(filt.get_name(), 'Cut templates (SVG, DXF, GSD, Studio3, 2MF, StencilCraft, embroidery)')
         for name, accepted in (('tokens.svg', True), ('TOKENS.SVG', True), ('pack.2MF', True), ('CARD.GSD', True),
-                               ('rosette.StencilCraft', True), ('notes.txt', False)):
+                               ('rosette.StencilCraft', True), ('rose.PES', True), ('notes.txt', False)):
             entry = gui.Gio.FileInfo()
             entry.set_display_name(name)
             self.assertEqual(filt.match(entry), accepted)
@@ -6076,8 +6076,7 @@ class TestSheetRequestGuard(unittest.TestCase):
     def test_current_result_updates_artwork_and_measurement(self):
         token = object()
         window = self.make_window(token)
-        report = mock.Mock(marks=[], found=[], page_w_mm=279.4, page_h_mm=215.9)
-        report.diagnosis.return_value = 'marks are where the template expects them'
+        report = gui.sheet_mod.SheetReport("print.pdf", 1, 279.4, 215.9, 200, [])
         gui.Window._sheet_done(window, report, [], b'png', token)
         self.assertIs(window.sheet_report, report)
         window.preview.set_pdf.assert_called_once_with(b'png', 279.4, 215.9)

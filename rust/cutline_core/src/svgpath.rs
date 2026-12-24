@@ -676,6 +676,51 @@ fn publish(buf: Vec<f64>, out_ptr: *mut *mut f64, out_len: *mut usize) {
     }
 }
 
+/// Parses path data, applies `matrix` and publishes the result in the layout
+/// of `cutline_svgpath_parse`.
+///
+/// # Safety
+///
+/// `out_ptr` and `out_len` must be valid for writes.
+unsafe fn parse_into(
+    text: &[u8],
+    tolerance: f64,
+    matrix: Option<[f64; 6]>,
+    out_ptr: *mut *mut f64,
+    out_len: *mut usize,
+) -> i32 {
+    let mut subs = match parse_path_d(text, tolerance) {
+        Ok(subs) => subs,
+        Err(ParseErr::Syntax(code, offset)) => {
+            unsafe { *out_len = offset };
+            return code;
+        }
+        Err(ParseErr::Arith) => return 0,
+    };
+    let total: usize = subs.iter().map(|s| 2 + 2 * s.pts.len()).sum::<usize>() + 1;
+    let mut buf = Vec::with_capacity(total);
+    buf.push(subs.len() as f64);
+    for s in &mut subs {
+        let mut flags = if s.closed { 1.0 } else { 0.0 };
+        if let Some([a, b, c, d, e, f]) = matrix {
+            for p in &mut s.pts {
+                *p = (a * p.0 + c * p.1 + e, b * p.0 + d * p.1 + f);
+            }
+            if finite(&s.pts).is_err() {
+                flags += 2.0;
+            }
+        }
+        buf.push(flags);
+        buf.push(s.pts.len() as f64);
+        for p in &s.pts {
+            buf.push(p.0);
+            buf.push(p.1);
+        }
+    }
+    publish(buf, out_ptr, out_len);
+    1
+}
+
 /// Parses SVG path data. Returns 1 on success, 0 when a value cannot be
 /// flattened (or an argument is invalid), and a negative `ERR_*` code for a
 /// syntax error or `ERR_TOO_MANY`, with the character offset written to `*out_len`. On success `*out_ptr` holds `*out_len` doubles laid out
@@ -703,27 +748,37 @@ pub unsafe extern "C" fn cutline_svgpath_parse(
         } else {
             unsafe { slice::from_raw_parts(text_ptr, text_len) }
         };
-        let subs = match parse_path_d(text, tolerance) {
-            Ok(subs) => subs,
-            Err(ParseErr::Syntax(code, offset)) => {
-                unsafe { *out_len = offset };
-                return code;
-            }
-            Err(ParseErr::Arith) => return 0,
-        };
-        let total: usize = subs.iter().map(|s| 2 + 2 * s.pts.len()).sum::<usize>() + 1;
-        let mut buf = Vec::with_capacity(total);
-        buf.push(subs.len() as f64);
-        for s in &subs {
-            buf.push(if s.closed { 1.0 } else { 0.0 });
-            buf.push(s.pts.len() as f64);
-            for p in &s.pts {
-                buf.push(p.0);
-                buf.push(p.1);
-            }
+        unsafe { parse_into(text, tolerance, None, out_ptr, out_len) }
+    })
+}
+
+/// As `cutline_svgpath_parse`, with every point mapped through the affine
+/// transform `matrix` (a, b, c, d, e, f) after flattening. In this result 2 is
+/// added to the closed value of a subpath that has a non-finite coordinate.
+///
+/// # Safety
+///
+/// As `cutline_svgpath_parse`; `matrix` must be null or point to 6 doubles.
+#[no_mangle]
+pub unsafe extern "C" fn cutline_svgpath_parse_transformed(
+    text_ptr: *const u8,
+    text_len: usize,
+    tolerance: f64,
+    matrix: *const f64,
+    out_ptr: *mut *mut f64,
+    out_len: *mut usize,
+) -> i32 {
+    crate::ffi_guard(0, || {
+        if out_ptr.is_null() || out_len.is_null() || matrix.is_null() || (text_ptr.is_null() && text_len > 0) {
+            return 0;
         }
-        publish(buf, out_ptr, out_len);
-        1
+        let text: &[u8] = if text_len == 0 {
+            &[]
+        } else {
+            unsafe { slice::from_raw_parts(text_ptr, text_len) }
+        };
+        let matrix = unsafe { std::ptr::read_unaligned(matrix as *const [f64; 6]) };
+        unsafe { parse_into(text, tolerance, Some(matrix), out_ptr, out_len) }
     })
 }
 
@@ -862,6 +917,7 @@ mod hostile_tests {
         unsafe {
             assert_eq!(cutline_svgpath_parse(ptr::null(), 4, 0.1, &mut out, &mut len), 0);
             assert_eq!(cutline_svgpath_parse(b"M0 0".as_ptr(), 4, 0.1, ptr::null_mut(), &mut len), 0);
+            assert_eq!(cutline_svgpath_parse_transformed(b"M0 0".as_ptr(), 4, 0.1, ptr::null(), &mut out, &mut len), 0);
             assert_eq!(cutline_svgpath_parse(b"M0 0 C1 1 2 2 3 3".as_ptr(), 17, f64::NAN, &mut out, &mut len), 0);
             assert_eq!(cutline_svgpath_parse(b"M0 0 A1e308 1e308 0 1 1 1e308 0".as_ptr(), 31, 0.1, &mut out, &mut len), 0);
             assert_eq!(
