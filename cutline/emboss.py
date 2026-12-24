@@ -132,10 +132,11 @@ def add_lines(shapes, selection, settings):
             lines = _lines(tuple(path.points for path in shape.paths()), shape, settings)
         else:
             lines = [_made(shape, settings.holder, dataclasses.replace(
-                shape, line_style="solid", gradient=(), pattern=(), shadow=(), sketch=(), extra="", group=None))]
+                shape, line_style="solid", gradient=(), pattern=(), shadow=(), sketch=(), edge=(), extra="",
+                group=None))]
         changes = dict(action="None")
         if settings.score:
-            changes = dict(action="Score", holder=1, stroke=SCORE_COLOR, sketch=())
+            changes = dict(action="Score", holder=1, stroke=SCORE_COLOR, sketch=(), edge=())
         if settings.score or len(lines) > 1:
             if shape.group is None:
                 changes["group"] = group

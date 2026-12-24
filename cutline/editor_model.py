@@ -3,6 +3,7 @@
 import array
 import ctypes
 from dataclasses import asdict, dataclass, replace
+from functools import lru_cache
 import itertools
 import json
 import math
@@ -12,7 +13,7 @@ import zlib
 
 from . import _native, actions, files, geometry, graphtec, importer, perforation, regmarks, template, toolpath, vector_regions
 from .sticker_assets import Sticker
-from . import sketch, stipple, text_runs
+from . import sketch, sketch_edge, stipple, text_runs
 
 
 KINDS = ("Rectangle", "Rounded rectangle", "Ellipse", "Line")
@@ -212,6 +213,8 @@ class Shape:
     # for, kept as JSON text so saving back to that format loses nothing (see
     # cutline/stencilcraft.py). Opaque here; "" for none.
     extra: str = ""
+    # A sketch edge in place of the outline, as cutline/sketch_edge.py describes it, or ().
+    edge: tuple = ()
 
     def paths(self):
         """The cut paths on the page. A shape never changes, so they are
@@ -841,21 +844,24 @@ def _split_operation(shapes, indices, operation, selected):
 def detach_lines(shapes, indices):
     """Studio's Detach Lines: a filled shape becomes its fill (printed, not cut)
     and its outline (cut), as two objects. A sketch fill becomes an object of its
-    own too, so its lines and the outline can use different tools."""
+    own too, so its lines and the outline, or the sketch edge that replaces it, can
+    use different tools."""
     filled = [i for i in indices if shapes[i].closed
-              and (shapes[i].fill or (sketchable(shapes[i]) and shapes[i].sketch and shapes[i].sketch[3]))]
+              and (shapes[i].fill or (sketchable(shapes[i]) and shapes[i].sketch and
+                                      (shapes[i].sketch[3] or shapes[i].edge)))]
     if not filled:
         raise ValueError("Detach Lines needs a selected shape with a fill or sketch fill.")
     out, made = [], []
     for index, shape in enumerate(shapes):
         if index in filled:
             if shape.fill:
-                out.append(replace(shape, stroke="", line_width_mm=0.0, action="None", group=None, sketch=()))
+                out.append(replace(shape, stroke="", line_width_mm=0.0, action="None", group=None, sketch=(),
+                                   edge=()))
             if shape.sketch:
                 made.append(len(out))
                 out.append(replace(shape, fill="", gradient=(), pattern=(), shadow=(), group=None,
-                                   sketch=(*shape.sketch[:3], False)))
-            if not shape.sketch or shape.sketch[3]:
+                                   sketch=(*shape.sketch[:3], False), edge=()))
+            if not shape.sketch or shape.sketch[3] or shape.edge:
                 made.append(len(out))
                 out.append(replace(shape, fill="", group=None, sketch=()))
         else:
@@ -1113,15 +1119,33 @@ def valid_sketch(value):
             and _number(value[1], -360, 360) and type(value[2]) is bool and type(value[3]) is bool)
 
 
+def valid_edge(value):
+    """A sketch edge as cutline/sketch_edge.py describes it: strokes, or dots."""
+    if not isinstance(value, (tuple, list)) or len(value) != 3 or value[0] not in list(sketch_edge.PATTERNS):
+        return False
+    if value[0] in sketch_edge.DOTTED:
+        return (_number(value[1], *sketch_edge.SPACING_MM) and _number(value[2], *stipple.SIZE_MM) and
+                not sketch_edge.problem(value[1], value[2]))
+    return (type(value[1]) is int and _number(value[1], *sketch_edge.STROKES) and
+            _number(value[2], *sketch_edge.WANDER_MM))
+
+
 def sketchable(shape):
     """Whether a sketch fill has an inside to fill: a closed outline, not a placed image."""
     return shape.sticker is None and shape.kind != "Line" and shape.closed
 
 
+def edgeable(shape):
+    """Whether an object has an outline of its own for a sketch edge: not a placed image."""
+    return shape.sticker is None
+
+
 def sketch_lines(shape, *, wait=True):
-    """The lines of a shape's sketch fill on the page, as open paths, or its dots or rings, as
-    closed ones. See sketch.marks for `wait` and the ValueError for a fill that is too dense."""
-    if not shape.sketch or not sketchable(shape):
+    """The lines of a shape's sketch fill and edge on the page, with its dots and rings as closed
+    paths. See sketch.marks for `wait` and the ValueError for a fill that is too dense."""
+    fills = shape.sketch and sketchable(shape)
+    edged = shape.edge and edgeable(shape)
+    if not fills and not edged:
         return ()
     # Kept with the place it was worked out for, so a copy of the shape elsewhere does not reuse it.
     place, cached = shape.__dict__.get("_sketch_lines", (None, None))
@@ -1129,20 +1153,32 @@ def sketch_lines(shape, *, wait=True):
         # The same outline anywhere on the page has the same lines, so a move does not hatch again.
         outline = Shape(shape.kind, 0, 0, shape.width, shape.height, shape.radius, shape.rotation,
                         shape.flip_x, shape.flip_y, points=shape.points, contours=shape.contours,
-                        handles=shape.handles)
-        found = sketch.marks(outline, lambda: (path.points for path in outline.paths()), shape.sketch, wait=wait)
-        if found is None:
-            return None
+                        handles=shape.handles, closed=shape.closed)
+        found = []
+        if fills:
+            lines = sketch.marks(outline, lambda: (path.points for path in outline.paths()), shape.sketch, wait=wait)
+            if lines is None:
+                return None
+            closed = sketch.closed(shape.sketch)
+            found.extend((line, closed) for line in lines)
+        if edged:
+            found.extend(_edge_marks(outline, shape.edge))
         label = f"Sketch|{shape.stroke}" if shape.stroke else "Sketch"
-        closed = sketch.closed(shape.sketch)
         cached = tuple(template.CutPath(tuple((shape.x + x, shape.y + y) for x, y in line), closed=closed,
-                                        label=label, fill=shape.fill, kerf=False) for line in found)
+                                        label=label, fill=shape.fill, kerf=False) for line, closed in found)
         object.__setattr__(shape, "_sketch_lines", ((shape.x, shape.y), cached))
     return cached
 
 
+@lru_cache(maxsize=256)
+def _edge_marks(outline, edge):
+    return sketch_edge.marks([(path.points, path.closed) for path in outline.paths()], edge)
+
+
 def outline_cut(shape):
-    """Whether the shape's outline is part of the job, not only the lines of its sketch fill."""
+    """Whether the shape's outline is part of the job, not only the lines of its sketch fill or edge."""
+    if shape.edge and edgeable(shape):
+        return False
     return not (shape.sketch and sketchable(shape)) or shape.sketch[3]
 
 
@@ -1160,6 +1196,24 @@ def set_sketch(shapes, indices, value):
 def selected_sketch(shapes, indices):
     """The sketch fill the selected objects share, or ()."""
     found = {shapes[i].sketch for i in indices if sketchable(shapes[i])}
+    return found.pop() if len(found) == 1 else ()
+
+
+def set_edge(shapes, indices, value):
+    """The shapes with a sketch edge, or none for (), on every selected object that can have one.
+    Raises ValueError when it would be too much for one of them."""
+    out = list(shapes)
+    for i in indices:
+        if not value or edgeable(out[i]):
+            out[i] = replace(out[i], edge=value)
+            if value:
+                sketch_lines(out[i])
+    return tuple(out)
+
+
+def selected_edge(shapes, indices):
+    """The sketch edge the selected objects share, or ()."""
+    found = {shapes[i].edge for i in indices if edgeable(shapes[i])}
     return found.pop() if len(found) == 1 else ()
 
 
@@ -1873,6 +1927,8 @@ def project_version(project):
         version = 20
     if any(shape.sketch and _sketch_version(shape.sketch) == 21 for shape in project.shapes):
         version = 21
+    if any(shape.edge for shape in project.shapes):
+        version = 22
     return version
 
 
@@ -1920,7 +1976,7 @@ def project_document(project):
         for name, default in (("holder", None), ("line_style", "solid"), ("line_width_mm", 0.0),
                               ("text", None), ("contours", ()), ("sticker", None), ("layer", ""),
                               ("handles", ()), ("name", ""), ("locked", False), ("shadow", ()),
-                              ("gradient", ()), ("pattern", ()), ("sketch", ()), ("extra", "")):
+                              ("gradient", ()), ("pattern", ()), ("sketch", ()), ("edge", ()), ("extra", "")):
             if fields[name] == default:
                 del fields[name]
         if fields.get("text"):
@@ -2073,7 +2129,7 @@ def styled_contours(paths, original, *, compound=False):
                    action=original.action, group=original.group, holder=original.holder,
                    line_style=original.line_style, line_width_mm=original.line_width_mm,
                    layer=original.layer, name=original.name, locked=original.locked,
-                   sketch=original.sketch, extra=reshaped_extra(original.extra))
+                   sketch=original.sketch, edge=original.edge, extra=reshaped_extra(original.extra))
 
 
 def reshaped_extra(extra):
@@ -2195,7 +2251,7 @@ def load_project(path, legacy_registration=None):
 
 def project_from_document(document, legacy_registration=None):
     """A project from its saved JSON, every field checked (a .2mf carries one)."""
-    if not isinstance(document, dict) or document.get("version") not in range(1, 22):
+    if not isinstance(document, dict) or document.get("version") not in range(1, 23):
         raise ValueError("Unsupported template project version.")
     page = document.get("page_mm")
     if not isinstance(page, list) or len(page) != 2 or not all(_number(v, 1) for v in page):
@@ -2246,7 +2302,7 @@ def project_from_document(document, legacy_registration=None):
             required = fields if legacy else fields - {"stroke", "fill", "group", "holder", "line_style",
                                                         "line_width_mm", "contours", "text", "sticker", "layer",
                                                         "handles", "name", "locked", "shadow", "gradient",
-                                                        "pattern", "sketch", "extra"}
+                                                        "pattern", "sketch", "edge", "extra"}
             if not isinstance(item, dict) or not required <= item.keys() <= fields:
                 raise TypeError("incomplete shape")
             shape = Shape(**item)
@@ -2272,13 +2328,15 @@ def project_from_document(document, legacy_registration=None):
                      (not shape.pattern or (document["version"] >= 10 and valid_pattern(shape.pattern))) and
                      (not shape.sketch or (valid_sketch(shape.sketch) and
                                            document["version"] >= _sketch_version(shape.sketch))) and
+                     (not shape.edge or (document["version"] >= 22 and valid_edge(shape.edge))) and
                      (not shape.extra or (document["version"] >= 13 and valid_extra(shape.extra))) and
                      all(type(v) is bool for v in (shape.closed, shape.visible, shape.flip_x, shape.flip_y)))
             shape = replace(shape, stroke=stroke_color(shape.stroke), fill=stroke_color(shape.fill),
                             shadow=tuple(shape.shadow) if valid and shape.shadow else (),
                             gradient=tuple(shape.gradient) if valid and shape.gradient else (),
                             pattern=tuple(shape.pattern) if valid and shape.pattern else (),
-                            sketch=tuple(shape.sketch) if valid and shape.sketch else ())
+                            sketch=tuple(shape.sketch) if valid and shape.sketch else (),
+                            edge=tuple(shape.edge) if valid and shape.edge else ())
             if shape.kind == "Path":
                 points = tuple(tuple(p) for p in shape.points)
                 valid = (valid and len(points) >= 2 and min(shape.width, shape.height) >= 0 and
