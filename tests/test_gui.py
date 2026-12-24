@@ -6046,6 +6046,56 @@ class TestMachineCalibrationGtk(unittest.TestCase):
     setUp = TestDesignWorkspace.setUp
     make_window = TestDesignWorkspace.make_window
 
+    def test_distance_readings_belong_to_one_cutter_and_are_added_once(self):
+        from contextlib import nullcontext
+        from cutline import calibration
+        from tests.test_calibration import SimulatedCutter
+
+        class Now:
+            def __init__(self, target, daemon=None):
+                self.target = target
+
+            def start(self):
+                self.target()
+        held = calibration.MachineCalibration(0, 0, -50, 0)
+        cutters = {(1, 2): SimulatedCutter("Silhouette Cameo 4", held), (1, 3): SimulatedCutter("Silhouette Cameo 5"),
+                   (1, 4): SimulatedCutter("Silhouette Cameo 5")}
+        win = self.make_window()
+        with mock.patch.object(gui.threading, "Thread", Now), \
+             mock.patch.object(gui.GLib, "idle_add", lambda fn, *a: fn(*a)), \
+             mock.patch.object(gui.cutters, "open_link", side_effect=lambda c, *_a: nullcontext(cutters[c[1]])), \
+             mock.patch.object(gui.transport, "usb_endpoints", return_value=[
+                 (cutter.device, "", address) for address, cutter in cutters.items()]), \
+             mock.patch.object(win, "on_refresh_status"), mock.patch.object(win, "toast") as toast, \
+             mock.patch.object(win, "_machine_confirm", side_effect=lambda _kind, then, *_a, **_k: then()):
+            win.refresh_usb()
+            for first, second, read in ((1, 2, True), (2, 3, False)):
+                with self.subTest(first=first, read=read):
+                    win.r_bluetooth.set_selected(first)
+                    if read:
+                        win.read_machine_calibration()
+                        self.assertEqual(win._machine_cal, held)
+                    win.r_machine_across.set_value(203)
+                    win.r_machine_refine_across.set_value(203)
+                    win.update_machine_calibration()
+                    self.assertEqual(win.r_machine_across.get_value(), 203, "the same cutter keeps them")
+                    win.r_bluetooth.set_selected(second)
+                    self.assertEqual((win.r_machine_across.get_value(), win.r_machine_refine_across.get_value()),
+                                     (200, 200))
+            # A save that failed after its write is not added again.
+            win.r_bluetooth.set_selected(1)
+            win.read_machine_calibration()
+            cutter = cutters[1, 2]
+            win.r_machine_refine_across.set_value(200.5)
+            with mock.patch.object(calibration, "_settle", side_effect=ValueError("The cutter stayed busy.")):
+                win.store_machine_calibration("distance", refine=True)
+            self.assertEqual(cutter.stored.stretch_x, -75, "the write went through")
+            cutter.busy = 0
+            cutter.replies.clear()
+            win.store_machine_calibration("distance", refine=True)
+            self.assertEqual(cutter.stored.stretch_x, -75)
+            self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["changed"])
+
     def test_reads_stores_resets_and_cuts_through_the_cutter(self):
         from contextlib import nullcontext
         from cutline.calibration import MachineCalibration
@@ -6062,10 +6112,12 @@ class TestMachineCalibrationGtk(unittest.TestCase):
 
         confirmed = []
 
-        def confirm(kind, then, label, *, body=None, destructive=False):
+        def confirm(kind, then, label, *, body=None, destructive=False, heading=None):
             confirmed.append((kind, label, body, destructive))
+            headings.append(heading)
             then()
 
+        headings = []
         with mock.patch.object(gui.threading, "Thread", Now), \
              mock.patch.object(gui.GLib, "idle_add", lambda fn, *a: fn(*a)), \
              mock.patch.object(gui.cutters, "open_link", return_value=nullcontext(cutter)), \
@@ -6084,19 +6136,92 @@ class TestMachineCalibrationGtk(unittest.TestCase):
             win.r_machine_along.set_value(198.5)
             win.store_machine_calibration("distance")
             self.assertEqual(cutter.stored.stretch_y, 76)
-            # Studio ruler (absolute) mode prefills from stored values and writes directly.
+            # The distances are exact readings. What was saved stays in the fields, and saving it
+            # again asks nothing: it is not added a second time.
+            self.assertAlmostEqual(win.r_machine_along.get_value(), 198.5, places=1)
+            asked = len(confirmed)
+            win.store_machine_calibration("distance")
+            self.assertEqual(len(confirmed), asked)
+            self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["distance_unchanged"])
+            self.assertEqual(cutter.stored.stretch_y, 76)
+            # The live readout is the reading's own scale, not that on top of the stored +0.76 %.
+            win.r_machine_along.set_value(199)
+            self.assertIn("along +0.50 %", win.machine_distance_preview.get_subtitle())
+            win.r_machine_along.set_value(198.5)
+            # Studio ruler (absolute) mode prefills the stored offset and writes directly. The
+            # switch is the offset's alone: a distance typed and not saved is left as it is.
+            win.r_machine_along.set_value(197)
             win.r_machine_absolute.set_active(True)
             self.assertAlmostEqual(win.r_machine_y.get_value(), -0.3, places=2)
-            self.assertAlmostEqual(win.r_machine_along.get_value(), 198.5, places=1)
+            self.assertAlmostEqual(win.r_machine_along.get_value(), 197, places=1)
             win.r_machine_x.set_value(0.25)
             win.store_machine_calibration("offset")
             self.assertEqual(cutter.stored.offset_x, 5)
+            # As an exact total the default value is a change: it is stored, with the usual question.
+            win.r_machine_y.set_value(0)
+            win.store_machine_calibration("offset")
+            self.assertEqual(confirmed[-1][1::2], ("Save Offset", False))
+            self.assertEqual(cutter.stored, MachineCalibration(5, 0, 0, 76))
+            # Reported 2026-12-13: with 200 mm in both fields Save Distance refused, although the
+            # cutter held a distance adjustment. 200 mm is the default and is stored as that, with
+            # the usual question, whichever way the offset's switch is set. The offset is kept.
+            win.r_machine_absolute.set_active(False)
+            self.assertAlmostEqual(win.r_machine_along.get_value(), 197, places=1)
+            win.r_machine_along.set_value(200)
+            win.store_machine_calibration("distance")
+            self.assertEqual(confirmed[-1][1::2], ("Save Distance", False))
+            self.assertIn("It holds A–B 200.0 mm, 1–2 198.5 mm now. This replaces both.", confirmed[-1][2])
+            self.assertEqual(cutter.stored, MachineCalibration(5, 0, 0, 0))
+            asked = len(confirmed)
+            win.store_machine_calibration("distance")
+            self.assertEqual(len(confirmed), asked)
+            self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["distance_unchanged"])
+            win.r_machine_across.set_value(201)
+            win.store_machine_calibration("distance")
+            self.assertEqual(cutter.stored, MachineCalibration(5, 0, -50, 0))
+            # Lines cut again with that adjustment stored are measured through it. The adjusted
+            # measurement is added to it, once: its fields go back to 200 mm, which adds nothing,
+            # and the readings above now say what the cutter holds.
+            # It is added whichever way the offset's switch is set.
+            self.assertEqual(len(win.machine_buttons), 7)       # its button is busy and idle with the rest
+            win.r_machine_absolute.set_active(True)
+            asked = len(confirmed)
+            win.store_machine_calibration("distance", refine=True)
+            self.assertEqual(len(confirmed), asked)
+            self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["nothing_measured"])
+            win.r_machine_refine_across.set_value(200.5)
+            self.assertIn("across -0.75 %", win.machine_refine_preview.get_subtitle())
+            win.store_machine_calibration("distance", refine=True)
+            self.assertEqual(confirmed[-1][1::2], ("Add to Distance", False))
+            self.assertEqual(headings[-1], gui.MACHINE_CALIBRATION["refine_confirm"])
+            self.assertIn("across -0.50 % → -0.75 %", confirmed[-1][2])
+            self.assertEqual(cutter.stored, MachineCalibration(5, 0, -75, 0))
+            # Every distance field is back at 200 mm: the exact 201 is no longer what is stored.
+            fields = (win.r_machine_across, win.r_machine_along,
+                      win.r_machine_refine_across, win.r_machine_refine_along)
+            self.assertEqual([field.get_value() for field in fields], [200] * 4)
+            self.assertIn("across -0.75 %", win.machine_refine_preview.get_subtitle())      # 200 mm on top of it
+            win.r_machine_absolute.set_active(False)
+            for field in fields:
+                field.set_value(197)
             win.store_machine_calibration("reset")
             self.assertEqual(cutter.stored, MachineCalibration())
             self.assertEqual(toast.call_args.args[0], gui.MACHINE_CALIBRATION["reset_done"])
+            self.assertEqual([field.get_value() for field in fields], [200] * 4)
+            # Send's Feed Options are for Send's cuts. Left at Feed with a distance, they do not park a
+            # calibration sheet below its last cut: it comes back to where it was loaded.
+            win.r_end_position.set_selected(list(graphtec.END_POSITIONS).index("below"))
+            win.r_feed.set_value(12)
             with mock.patch.object(cutter, "run", wraps=cutter.run) as run:
                 win.cut_calibration_squares()
                 win.cut_distance_lines()
+            home = graphtec.frame(graphtec.return_to_start_commands(cutter.device))
+            for call in run.call_args_list:
+                sent = b"".join(step.data for step in call.args[0] if step.kind == "write")
+                self.assertTrue(sent.endswith(home), sent[-40:])
+            self.assertEqual(win.options()["end_feed_mm"], 12)
+            # Both keep the link until the cutter has finished. Let go behind the last write, a Cameo 5
+            # Alpha on Bluetooth LE was reported to cut A and B and never 1 and 2; why is not known.
             self.assertEqual([call.kwargs for call in run.call_args_list], [{"wait_done": True}] * 2)
             self.assertEqual(confirmed[-2][1], "Cut")
             self.assertTrue(confirmed[-2][3])
