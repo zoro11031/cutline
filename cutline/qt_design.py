@@ -28,7 +28,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
                            scale_from_corner, segment_measurement, stretch_factor)
 from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
                         draw_path, pen, rect)
-from . import qt_regmarks, qt_stencilcraft, sketch
+from . import qt_regmarks, qt_stencilcraft, sketch, stipple
 from . import warp
 from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, OriginGrid, Tasks, ToggleSwitch,
                           ToolStrip, UI_TOKENS, accent_color, align_form_labels, bar, button, design_divider, design_icon,
@@ -2994,6 +2994,10 @@ class Design(QWidget):
         self.sketch_spacing = sketched.number("Line spacing (mm)", sketch.DEFAULT[0], *sketch.SPACING_MM, 0.5, 2,
                                               self.change_sketch)
         self.sketch_angle = sketched.number("Line angle (°)", sketch.DEFAULT[1], -360, 360, 15, 0, self.change_sketch)
+        self.stipple_density = sketched.number("Dots per cm²", stipple.DEFAULT[1], *stipple.DENSITY, 5, 0,
+                                               self.change_sketch)
+        self.stipple_size = sketched.number("Dot size (mm)", stipple.DEFAULT[2], *stipple.SIZE_MM, 0.1, 2,
+                                            self.change_sketch)
         self.sketch_outline = sketched.check("Include outline", True, changed=self.change_sketch)
         self.sketch_outline.setToolTip(DESIGN_HELP["sketch_outline"])
         shadow = panel.form()
@@ -3063,9 +3067,9 @@ class Design(QWidget):
         if not selection or self.refuse_locked(selection):
             self.refresh_selection()
             return
-        value = (round(self.sketch_spacing.value(), 2), int(self.sketch_angle.value()),
-                 bool(self.sketch_pattern.currentData()),
-                 self.sketch_outline.isChecked()) if self.sketch_check.isChecked() else ()
+        value = sketch.make(self.sketch_pattern.currentData(), self.sketch_spacing.value(), self.sketch_angle.value(),
+                            self.stipple_density.value(), self.stipple_size.value(),
+                            self.sketch_outline.isChecked()) if self.sketch_check.isChecked() else ()
         try:
             shapes = model.set_sketch(self.project.shapes, selection, value)
         except ValueError as error:
@@ -5055,13 +5059,20 @@ class Design(QWidget):
         sketched = model.selected_sketch(shapes, indices)
         self.sketch_check.setChecked(bool(sketched))
         self.sketch_check.setEnabled(any(model.sketchable(shapes[i]) for i in indices))
-        spacing, angle, cross, outline = sketched or sketch.DEFAULT
+        kind = sketch.pattern(sketched or sketch.DEFAULT)
+        dotted = kind == stipple.KIND
+        spacing, angle = (sketch.DEFAULT if dotted or not sketched else sketched)[:2]
+        density, size = (sketched if dotted else stipple.DEFAULT)[1:3]
         self.sketch_spacing.setValue(spacing)
         self.sketch_angle.setValue(angle)
-        self.sketch_pattern.setCurrentIndex(self.sketch_pattern.findData(cross))
-        self.sketch_outline.setChecked(outline)
-        for widget in (self.sketch_pattern, self.sketch_spacing, self.sketch_angle, self.sketch_outline.parentWidget()):
-            self.sketch_form.setRowVisible(widget, bool(sketched))
+        self.stipple_density.setValue(density)
+        self.stipple_size.setValue(size)
+        self.sketch_pattern.setCurrentIndex(self.sketch_pattern.findData(kind))
+        self.sketch_outline.setChecked(not sketched or sketched[3])
+        for widget, used in ((self.sketch_pattern, True), (self.sketch_spacing, not dotted),
+                             (self.sketch_angle, not dotted), (self.stipple_density, dotted),
+                             (self.stipple_size, dotted), (self.sketch_outline.parentWidget(), True)):
+            self.sketch_form.setRowVisible(widget, bool(sketched) and used)
         shadow = shape.shadow if shape else ()
         self.shadow_check.setChecked(bool(shadow))
         x, y, color, opacity = shadow or model.SHADOW_DEFAULT

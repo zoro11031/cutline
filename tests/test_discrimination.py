@@ -20,7 +20,7 @@ import math
 import unittest
 from unittest import mock
 
-from cutline import (actions, presets, ble, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet, sketch,
+from cutline import (actions, presets, ble, calibration, config, corner_test, design_tools, importer, materials, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet, sketch, stipple,
                          starting_guide, stencilcraft, sticker_print, testcut, tooling, transport, twomf, studio3_export, verify)
 
 
@@ -428,6 +428,13 @@ CASES += (
      ["tests.test_guards.TestSketchFillDensity"]),
     (sketch, "_work", lambda *a: math.inf, "every sketch fill is refused",
      ["tests.test_guards.TestSketchFillDensity"]),
+    (stipple, "estimate", lambda *a: math.inf, "every stipple fill has too many dots",
+     ["tests.test_guards.TestStippleDensity"]),
+    (stipple, "MAX_DOTS", math.inf, "a stipple fill of any density is worked out",
+     ["tests.test_guards.TestStippleDensity"]),
+    (stipple, "problem", lambda *a: "", "stipple dots may overlap", ["tests.test_guards.TestStippleDensity"]),
+    (stipple, "problem", lambda *a: stipple.OVERLAP, "stipple dots of any size are refused",
+     ["tests.test_guards.TestStippleDensity"]),
     (stencilcraft, "_not_written", lambda *a: [], "nothing ever named as left out of a StencilCraft save",
      ["tests.test_guards.TestStencilCraftSaveNotes"]),
     (stencilcraft, "_not_written", lambda *a: ["Something is not written."],
