@@ -1451,6 +1451,38 @@ class TestRhinestoneGuards(unittest.TestCase):
         rhinestone.add_stones((big,), (0,), rhinestone.Settings(hole_mm=1))
         for place in ("linear", "radial"):
             self.refuses("more than", (big,), hole_mm=1, place=place)
+        stone = ("SS6", 2.6)
+        self.refuses("up to 12", (box,), pattern=(stone,) * 13)
+        rhinestone.add_stones((box,), (0,), rhinestone.Settings(pattern=(stone,) * 12))
+        self.refuses("hole diameter", (box,), pattern=(stone, ("SS6", 0)))
+
+    def test_single_stones_that_cannot_be_placed_or_removed_are_refused(self):
+        from dataclasses import replace
+        from cutline import rhinestone
+
+        def click(shapes, point, **settings):
+            return rhinestone.click(editor_model.Project(216, 279, shapes), point, rhinestone.Settings(**settings))[0]
+
+        shapes = click((), (50, 50))
+        with self.assertRaisesRegex(ValueError, "Too close"):
+            click(shapes, (53, 50))
+        self.assertEqual(len(rhinestone.holes(click(shapes, (54, 50))[0])), 2)
+        with self.assertRaisesRegex(ValueError, "Unlock"):
+            click((replace(shapes[0], locked=True),), (50, 50))
+        self.assertEqual(click(shapes, (50, 50)), ())
+        with self.assertRaisesRegex(ValueError, "hole diameter"):
+            click((), (50, 50), hole_mm=0)
+        with mock.patch.object(rhinestone, "MAX_STONES", 1), self.assertRaisesRegex(ValueError, "the most"):
+            click(shapes, (90, 50))
+
+    def test_own_stones_that_cannot_be_saved_are_refused(self):
+        from cutline import rhinestone
+        self.assertEqual(rhinestone.check_stone("Pearl", 4, 4), ("Pearl", 4.0, 4.0))
+        for message, name, stone, hole in (("stone name", " ", 4, 4.4), ("stone name", "x" * 41, 4, 4.4),
+                                           ("standard size", "ss10", 4, 4.4), ("stone diameter", "Pearl", 0.5, 4.4),
+                                           ("hole diameter", "Pearl", 4, 21), ("smaller than", "Pearl", 4, 3.9)):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, message):
+                rhinestone.check_stone(name, stone, hole)
 
 
 class TestLayerDropGuard(unittest.TestCase):

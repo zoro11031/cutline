@@ -156,6 +156,10 @@ DESIGN_HELP = {
     "stone_hole": "The diameter cut for each stone. Follows the stone size until changed. "
                   "Make it larger if stones do not drop in.",
     "stone_spacing": "The least material left between two holes.",
+    "stone_new": "Saves a stone of your own, with its hole, to choose in any design.",
+    "stone_delete": "Deletes a stone you saved. Standard sizes cannot be deleted.",
+    "stone_pattern": "Adds the stone and hole above to a pattern that repeats along each row.",
+    "stone_single": "Click the page to add one stone, or a stone to remove it. Escape stops.",
     "stone_add": "Adds the holes and sets the selected shapes to None, so only the holes cut.",
 }
 
@@ -725,14 +729,24 @@ GLOSSARY = (
                 ("Place", "Sets where the stones go. Edge follows the outline, with a stone on each sharp "
                           "corner. Linear Fill makes straight rows inside the shape. Radial Fill makes rows "
                           "that follow the outline inward."),
-                ("Stone size", "The SS size on the packet, with the widest stone usually sold as that size."),
+                ("Stone size", "The SS size on the packet, with the widest stone usually sold as that size. "
+                               "Your own stones are listed after the standard sizes."),
                 ("Hole", "Sets the diameter of the holes, a little wider than the stone. Stones vary by brand, so "
                          "cut a few holes and try the stones first. A kerf in the design widens the holes by "
                          "its width."),
+                ("New Stone…", "Saves a stone of your own, with its name, diameter and hole, to use in any design. "
+                               "Saving under the same name changes the stone."),
+                ("Delete Stone", "Deletes the chosen stone if it is one of your own. Holes already in a design "
+                                 "stay."),
+                ("Add to Pattern", "Adds the chosen stone and hole to the end of a pattern. Add Stones repeats the "
+                                   "pattern along each row and makes one object for each size. Clear Pattern goes "
+                                   "back to one stone."),
                 ("Spacing", "Sets the least material left between two holes. Edge and Radial Fill spread the "
                             "stones evenly, so the space can be wider."),
                 ("Add Stones", "Adds the holes and sets the Action of the selected shapes to None, so only the "
                                "holes are cut."),
+                ("Place Single Stones", "Click the page to add one stone of the chosen size, or click a stone to "
+                                        "remove it. Escape stops. Single stones of one size share an object."),
             )),
             ("Nesting", (
                 ("Nest in", "Sets where Nest packs the selection. Cut area uses the area the cutter can reach. "

@@ -1304,6 +1304,9 @@ class Canvas(SheetView):
             editor.set_unit("in" if editor.unit == "mm" else "mm")
             event.accept()
             return
+        if qt_rhinestone.pressed(editor, event):
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton and self.begin_guide(event.position()):
             event.accept()
             return
@@ -1760,6 +1763,8 @@ class Canvas(SheetView):
         tool = editor.tool.currentData()
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mouseDoubleClickEvent(event)
+        if qt_rhinestone.pressed(editor, event, double=True):
+            return
         position = self.mapToScene(event.position().toPoint())
         if tool in CLICK_PATH_TOOLS:
             # Studio: double-clicking stops drawing, leaving the path open.
@@ -1864,6 +1869,8 @@ class Canvas(SheetView):
         if event.key() == Qt.Key.Key_Space and not event.isAutoRepeat():
             self.space = True
             self.setCursor(Qt.CursorShape.OpenHandCursor)
+            return
+        if event.key() == Qt.Key.Key_Escape and qt_rhinestone.stop(editor):
             return
         if event.key() == Qt.Key.Key_Escape:
             in_progress = bool(self.edit or self.polygon)
@@ -5793,6 +5800,7 @@ class Design(QWidget):
         self.canvas.setFocus()
         self.canvas.cancel()
         self.canvas.polygon.clear()
+        qt_rhinestone.stop(self)
         tool = WORKSPACE_TOOLS[self.tool.currentIndex()]
         self.change_cursor()
         self.draw_options.setVisible(tool.name in DRAWING_TOOLS and tool.name != "Type")
