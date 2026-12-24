@@ -20,7 +20,7 @@ import math
 import unittest
 from unittest import mock
 
-from cutline import (actions, presets, ble, calibration, config, corner_test, design_tools, emboss, importer, insets, materials, matrix_copy, nest_job, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet, sketch, stipple,
+from cutline import (actions, presets, ble, calibration, config, corner_test, design_tools, emboss, importer, insets, materials, matrix_copy, nest_job, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet, sketch, sketch_edge, stipple,
                          starting_guide, stencilcraft, sticker_print, testcut, tooling, transport, twomf, studio3_export, verify)
 
 
@@ -448,6 +448,12 @@ CASES += (
     (sketch, "MAX_WAVE_POINTS", 0, "every fill of waves is refused", ["tests.test_guards.TestSketchFillDensity"]),
     (insets, "MAX_RINGS", math.inf, "any number of concentric lines is worked out",
      ["tests.test_guards.TestSketchFillDensity"]),
+    (sketch_edge, "problem", lambda *a: "", "an edge's dots may overlap",
+     ["tests.test_guards.TestSketchEdgeDensity"]),
+    (sketch_edge, "problem", lambda *a: sketch_edge.OVERLAP, "edge dots of any size are refused",
+     ["tests.test_guards.TestSketchEdgeDensity"]),
+    (sketch_edge, "MAX_DOTS", 0, "every dotted edge is refused", ["tests.test_guards.TestSketchEdgeDensity"]),
+    (sketch_edge, "MAX_POINTS", 0, "every hand-drawn edge is refused", ["tests.test_guards.TestSketchEdgeDensity"]),
     (stipple, "estimate", lambda *a: math.inf, "every stipple fill has too many dots",
      ["tests.test_guards.TestStippleDensity"]),
     (stipple, "MAX_DOTS", math.inf, "a stipple fill of any density is worked out",

@@ -30,6 +30,7 @@ from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow,
                         draw_path, pen, rect)
 from . import qt_emboss
 from . import open_designs, qt_regmarks, qt_rhinestone, qt_stencilcraft, sketch, stipple
+from . import sketch_edge
 from . import warp
 from .open_designs import Document, OpenDesigns, document_field
 from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, OriginGrid, Section, Tasks, ToggleSwitch,
@@ -1134,7 +1135,7 @@ class Canvas(SheetView):
                      else shape.stroke or {1: "#b2323a", 2: "#244b9a"}.get(shape.holder, "#313945"))
             fill = fill_brush(shape) if shape.closed and (shape.fill or shape.pattern) else Qt.BrushStyle.NoBrush
             line = pen(color, shape.line_width_mm, dashed=shape.action == "Score")
-            if shape.sketch:
+            if shape.sketch or shape.edge:
                 try:
                     sketched = model.sketch_lines(shape, wait=self.edit is None)
                 except ValueError:      # too dense: Send says so
@@ -1143,6 +1144,8 @@ class Canvas(SheetView):
                     draw_contours(scene, shape.paths(), QPen(Qt.PenStyle.NoPen), fill)
                     fill = Qt.BrushStyle.NoBrush
                 draw_contours(scene, sketched or (), line)
+                if shape.edge and sketched and not model.outline_cut(shape):
+                    continue        # the edge stands in for it, selected or not
                 if not model.outline_cut(shape) and not selected:
                     draw_contours(scene, shape.paths(), pen(UNSENT_OUTLINE_COLOR, dashed=True))
                     continue
@@ -3186,6 +3189,17 @@ class Design(QWidget):
                                             self.change_sketch)
         self.sketch_outline = sketched.check("Include outline", True, changed=self.change_sketch)
         self.sketch_outline.setToolTip(DESIGN_HELP["sketch_outline"])
+        edged = panel.form()
+        self.edge_form = edged
+        self.edge_check = edged.check("Sketch edge", changed=self.change_edge)
+        self.edge_check.setToolTip(DESIGN_HELP["sketch_edge"])
+        self.edge_pattern = edged.choice("Edge pattern", sketch_edge.PATTERNS, changed=self.change_edge)
+        self.edge_strokes = edged.number("Strokes", sketch_edge.DEFAULT[1], *sketch_edge.STROKES, changed=self.change_edge)
+        self.edge_wander = edged.number("Wander (mm)", sketch_edge.DEFAULT[2], *sketch_edge.WANDER_MM, 0.1, 2, self.change_edge)
+        self.edge_spacing = edged.number("Dot spacing (mm)", sketch_edge.DOT_DEFAULT[1], *sketch_edge.SPACING_MM, 0.5, 2,
+                                         self.change_edge)
+        self.edge_size = edged.number("Dot size (mm)", sketch_edge.DOT_DEFAULT[2], *stipple.SIZE_MM, 0.1, 2,
+                                      self.change_edge)
         panel.end_section()
         shadow = panel.form()
         self.shadow_form = shadow
@@ -3259,6 +3273,23 @@ class Design(QWidget):
                             self.sketch_outline.isChecked()) if self.sketch_check.isChecked() else ()
         try:
             shapes = model.set_sketch(self.project.shapes, selection, value)
+        except ValueError as error:
+            self.refresh_selection()
+            self.message(str(error), level="warning")
+            return
+        self.commit_shapes(shapes, selection)
+
+    def change_edge(self):
+        if self.loading:
+            return
+        selection = self.selection()
+        if not selection or self.refuse_locked(selection):
+            self.refresh_selection()
+            return
+        value = sketch_edge.make(self.edge_pattern.currentData(), self.edge_strokes.value(), self.edge_wander.value(),
+                           self.edge_spacing.value(), self.edge_size.value()) if self.edge_check.isChecked() else ()
+        try:
+            shapes = model.set_edge(self.project.shapes, selection, value)
         except ValueError as error:
             self.refresh_selection()
             self.message(str(error), level="warning")
@@ -5293,8 +5324,18 @@ class Design(QWidget):
         self.sketch_outline.setChecked(not sketched or sketched[3])
         for widget, used in zip((self.sketch_pattern, self.sketch_outline.parentWidget(), self.sketch_spacing,
                                  self.sketch_angle, self.stipple_density, self.stipple_size),
-                                (True, True, *sketch.fields(kind))):
+                                (True, not any(shapes[i].edge for i in indices), *sketch.fields(kind))):
             self.sketch_form.setRowVisible(widget, bool(sketched) and used)
+        edge = model.selected_edge(shapes, indices)
+        self.edge_check.setChecked(bool(edge))
+        self.edge_check.setEnabled(any(model.edgeable(shapes[i]) for i in indices))
+        kind = (edge or sketch_edge.DEFAULT)[0]
+        self.edge_pattern.setCurrentIndex(self.edge_pattern.findData(kind))
+        for widget, value, used in zip((self.edge_strokes, self.edge_wander, self.edge_spacing, self.edge_size),
+                                       sketch_edge.settings(edge or sketch_edge.DEFAULT), sketch_edge.fields(kind)):
+            widget.setValue(value)
+            self.edge_form.setRowVisible(widget, bool(edge) and used)
+        self.edge_form.setRowVisible(self.edge_pattern, bool(edge))
         shadow = shape.shadow if shape else ()
         self.shadow_check.setChecked(bool(shadow))
         x, y, color, opacity = shadow or model.SHADOW_DEFAULT
@@ -5700,7 +5741,7 @@ class Design(QWidget):
             return
         shape = self.project.shapes[source]
         self.change_selected(action=shape.action, stroke=shape.stroke, fill=shape.fill, line_style=shape.line_style, sketch=shape.sketch,
-                             line_width_mm=shape.line_width_mm, holder=shape.holder)
+                             edge=shape.edge, line_width_mm=shape.line_width_mm, holder=shape.holder)
 
     def knife(self, start, end):
         """Studio's Knife: split every closed shape the line crosses (the

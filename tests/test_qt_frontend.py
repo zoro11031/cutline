@@ -5272,6 +5272,37 @@ class TestQtDesignEditor(unittest.TestCase):
         design.sketch_pattern.setCurrentIndex(design.sketch_pattern.findData("lines"))
         self.assertEqual(design.project.shapes[0].sketch, (2.0, 30, False, True))
 
+    def test_a_sketch_edge_is_set_drawn_and_kept_apart(self):
+        design = self.editor(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape("Rectangle", 10, 10, 40, 40), editor_model.Shape("Line", 100, 10, 40, 20))))
+        design.select((0,))
+        self.assertFalse(design.edge_form.isRowVisible(design.edge_pattern), "settings hide while it is off")
+        design.edge_check.setChecked(True)
+        self.assertEqual(design.project.shapes[0].edge, ("sketch", 2, 0.4))
+        design.edge_strokes.setValue(3)
+        self.assertEqual(design.project.shapes[0].edge, ("sketch", 3, 0.4))
+        rows = [design.edge_form.isRowVisible(field) for field in (design.edge_strokes, design.edge_wander,
+                                                                   design.edge_spacing, design.edge_size)]
+        self.assertEqual(rows, [True, True, False, False])
+        design.sketch_check.setChecked(True)
+        self.assertFalse(design.sketch_form.isRowVisible(design.sketch_outline.parentWidget()),
+                         "the edge replaces the outline either way")
+        design.edge_pattern.setCurrentIndex(design.edge_pattern.findData("dots"))
+        self.assertEqual(design.project.shapes[0].edge, ("dots", 2, 0.8))
+        design.edge_size.setValue(5)
+        self.assertEqual(design.project.shapes[0].edge, ("dots", 2, 0.8), "dots that overlap are refused")
+        self.assertEqual(design.edge_size.value(), 0.8)
+        design.select((1,))
+        self.assertFalse(design.edge_check.isChecked())
+        design.edge_check.setChecked(True)
+        self.assertEqual(design.project.shapes[1].edge[0], "sketch", "an open line takes an edge")
+        drawn = len(design.canvas.scene().items())
+        with mock.patch.object(editor_model, "sketch_lines", return_value=()):
+            design.canvas.redraw()      # as while an edge is too dense
+        self.assertEqual(len(design.canvas.scene().items()), drawn, "the outline is drawn in its place")
+        design.edge_check.setChecked(False)
+        self.assertEqual(design.project.shapes[1].edge, ())
+
     def test_a_sketch_fill_with_too_many_lines_is_not_applied(self):
         from cutline import sketch
         design = self.editor(editor_model.Project(279.4, 215.9, (editor_model.Shape("Ellipse", 10, 10, 90, 90),)))

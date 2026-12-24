@@ -2002,6 +2002,9 @@ def _not_written(project, margin):
     sketches = sum(1 for shape in project.shapes if shape.sketch)
     if sketches:
         notes.append(f"{_plural(sketches, 'sketch fill')} not saved. Only the outlines are.")
+    edges = sum(1 for shape in project.shapes if shape.edge)
+    if edges:
+        notes.append(f"{_plural(edges, 'sketch edge')} not saved. Only the plain outlines are.")
     if any(not editor_model.outline_cut(shape) for shape in project.shapes):
         notes.append("Outlines left out of the cut are saved as objects that do not cut.")
     if project.mirrored:

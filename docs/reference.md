@@ -180,6 +180,11 @@ and shear by entered amounts.
   only the fill. A blade cuts the fill, so choose a pen in Send to draw it. To
   cut the outline and draw the fill, use **Detach Lines** and give each object
   its own tool.
+- **Sketch edge**: hand-drawn strokes or dots in place of the outline, cut or
+  drawn with the object's action, layer and tool holder. **Hand drawn** goes
+  along the outline 1 to 10 times and wanders up to the distance you set.
+  **Dots** are evenly spaced, and **Stipple** dots are scattered along the
+  outline; both have a dot spacing and a dot size. Open lines take an edge too.
 - **Shadow**: an offset copy in one color, printed under the object. A shadow
   is never cut.
 

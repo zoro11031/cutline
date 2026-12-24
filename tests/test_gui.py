@@ -1844,6 +1844,19 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(design.project.shapes[0].sketch, ())
         self.assertFalse(design.sketch_outline.get_visible())
 
+        self.assertFalse(design.edge_pattern_row.get_visible())
+        design.edge_check.set_active(True)
+        self.assertEqual(design.project.shapes[0].edge, ('sketch', 2, 0.4))
+        design.edge_strokes.set_value(3)
+        self.assertEqual(design.project.shapes[0].edge, ('sketch', 3, 0.4))
+        self.assertFalse(design.edge_size.get_parent().get_visible())
+        design.edge_pattern.set_selected(1)
+        self.assertEqual(design.project.shapes[0].edge, ('dots', 2, 0.8))
+        self.assertTrue(design.edge_size.get_parent().get_visible())
+        design.canvas.draw(design.canvas, cairo.Context(surface), 400, 300)
+        design.edge_check.set_active(False)
+        self.assertEqual(design.project.shapes[0].edge, ())
+
     def test_gradient_and_pattern_fills_from_line_and_fill(self):
         import cairo
         win = self.make_window()

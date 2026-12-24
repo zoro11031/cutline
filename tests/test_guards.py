@@ -25,7 +25,7 @@ from unittest import mock
 
 from cutline import (calibration, config, cutters, editor_model, geometry, graphtec, job as job_mod, matrix_copy, nest_job, regmarks,
                          template, transport)
-from cutline import importer
+from cutline import importer, sketch_edge
 from cutline.graphtec import CutSettings, Step
 
 
@@ -1031,6 +1031,29 @@ class TestSketchFillDensity(unittest.TestCase):
         project = editor_model.Project(215.9, 279.4, (self.shape(10.0),))
         self.assertEqual(editor_model.send_handoff(project, None, None), ("apply", "Cut"))
         self.assertGreater(len(project.artwork().paths), 20)
+
+
+class TestSketchEdgeDensity(unittest.TestCase):
+    """A sketch edge with too many dots or points, or dots that would overlap, is refused (sketch_edge.marks)."""
+
+    def verdict(self, *edge, width=190):
+        editor_model._edge_marks.cache_clear()   # an edge already worked out is not refused
+        shape = editor_model.Shape("Rectangle", 10, 10, width, 190, edge=edge)
+        return editor_model.send_handoff(editor_model.Project(215.9, 279.4, (shape,)), None, None)
+
+    def test_too_much_is_refused(self):
+        for edge, reason in ((("dots", 0.2, 0.2), "Increase its dot spacing"), (("dots", 2, 3), "too large"),
+                             (("sketch", 10, 0.1), "Lower its strokes")):
+            with self.subTest(edge=edge), mock.patch.object(sketch_edge, "MAX_DOTS", 3000), \
+                    mock.patch.object(sketch_edge, "MAX_POINTS", 20_000):
+                verdict, said = self.verdict(*edge)
+                self.assertEqual(verdict, "invalid")
+                self.assertIn(reason, said)
+
+    def test_ordinary_edges_are_not(self):
+        for edge in (("dots", 2, 0.8), ("stipple", 2, 0.8), ("sketch", 3, 0.4)):
+            with self.subTest(edge=edge):
+                self.assertEqual(self.verdict(*edge), ("apply", "Cut"))
 
 
 class TestStippleDensity(unittest.TestCase):

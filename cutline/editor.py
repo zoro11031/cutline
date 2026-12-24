@@ -19,6 +19,7 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
 from .desktop_help import CONTROL_HELP, DESIGN_HELP, GLOSSARY_TITLE, LAYER_HELP
 from . import gtk_emboss
 from . import gtk_regmarks, gtk_rhinestone, gtk_stencilcraft, gtk_text_runs, open_designs, sketch, stipple, text_box, text_runs
+from . import sketch_edge
 from . import warp
 from .open_designs import Document, OpenDesigns, document_field
 from .editor_canvas import DesignCanvas, draw_strokes
@@ -3105,6 +3106,23 @@ class DesignWorkspace:
         self.sketch_outline.set_tooltip_text(DESIGN_HELP['sketch_outline'])
         self.sketch_outline.connect('toggled', lambda *_: self.change_sketch())
         inspector.append(self.sketch_outline)
+        self.edge_check = Gtk.CheckButton(label='Sketch edge', margin_top=6)
+        self.edge_check.set_tooltip_text(DESIGN_HELP['sketch_edge'])
+        self.edge_check.connect('toggled', lambda *_: self.change_edge())
+        inspector.append(self.edge_check)
+        self.edge_pattern_row = Gtk.Box(spacing=6)
+        self.edge_pattern_row.append(Gtk.Label(label='Edge pattern', xalign=0, hexpand=True))
+        self.edge_pattern = Gtk.DropDown.new_from_strings(list(sketch_edge.PATTERNS.values()))
+        self.edge_pattern.update_property([Gtk.AccessibleProperty.LABEL], ['Sketch edge pattern'])
+        self.edge_pattern.connect('notify::selected', lambda *_: self.change_edge())
+        self.edge_pattern_row.append(self.edge_pattern)
+        inspector.append(self.edge_pattern_row)
+        self.edge_strokes = self.spin(inspector, 'Strokes', *sketch_edge.STROKES, sketch_edge.DEFAULT[1], step=1, digits=0)
+        self.edge_wander = self.spin(inspector, 'Wander (mm)', *sketch_edge.WANDER_MM, sketch_edge.DEFAULT[2])
+        self.edge_spacing = self.spin(inspector, 'Dot spacing (mm)', *sketch_edge.SPACING_MM, sketch_edge.DOT_DEFAULT[1], step=0.5)
+        self.edge_size = self.spin(inspector, 'Dot size (mm)', *stipple.SIZE_MM, sketch_edge.DOT_DEFAULT[2])
+        for spin in (self.edge_strokes, self.edge_wander, self.edge_spacing, self.edge_size):
+            spin.connect('value-changed', lambda *_: self.change_edge())
         self.heading(inspector, 'Line Style')
         self.line_style = Gtk.DropDown.new_from_strings(list(editor_model.LINE_STYLES.values()))
         self.line_style.set_tooltip_text('Cuts as separate dashes.')
@@ -3207,6 +3225,25 @@ class DesignWorkspace:
                             self.sketch_outline.get_active()) if self.sketch_check.get_active() else ()
         try:
             shapes = editor_model.set_sketch(self.project.shapes, indices, value)
+        except ValueError as error:
+            self.select_shape()
+            self.show_message(str(error), level='warning')
+            return
+        if shapes != self.project.shapes:
+            self.commit(shapes, indices)
+
+    def change_edge(self):
+        if self.loading:
+            return
+        indices = self.selected_indices()
+        if not indices or self.refuse_locked(indices):
+            self.select_shape()
+            return
+        value = sketch_edge.make(tuple(sketch_edge.PATTERNS)[self.edge_pattern.get_selected()], self.edge_strokes.get_value(),
+                           self.edge_wander.get_value(), self.edge_spacing.get_value(),
+                           self.edge_size.get_value()) if self.edge_check.get_active() else ()
+        try:
+            shapes = editor_model.set_edge(self.project.shapes, indices, value)
         except ValueError as error:
             self.select_shape()
             self.show_message(str(error), level='warning')
@@ -3909,11 +3946,21 @@ class DesignWorkspace:
         self.stipple_size.set_value(size)
         self.sketch_pattern.set_selected(tuple(sketch.PATTERNS).index(kind))
         self.sketch_outline.set_active(not sketched or sketched[3])
-        for row in (self.sketch_pattern_row, self.sketch_outline):
-            row.set_visible(bool(sketched))
+        self.sketch_pattern_row.set_visible(bool(sketched))
+        self.sketch_outline.set_visible(bool(sketched) and not any(shapes[i].edge for i in indices))
         for spin, used in zip((self.sketch_spacing, self.sketch_angle, self.stipple_density, self.stipple_size),
                               sketch.fields(kind)):
             spin.get_parent().set_visible(bool(sketched) and used)
+        edge = editor_model.selected_edge(shapes, indices)
+        self.edge_check.set_active(bool(edge))
+        self.edge_check.set_sensitive(any(editor_model.edgeable(shapes[i]) for i in indices))
+        kind = (edge or sketch_edge.DEFAULT)[0]
+        self.edge_pattern.set_selected(tuple(sketch_edge.PATTERNS).index(kind))
+        self.edge_pattern_row.set_visible(bool(edge))
+        for spin, value, used in zip((self.edge_strokes, self.edge_wander, self.edge_spacing, self.edge_size),
+                                     sketch_edge.settings(edge or sketch_edge.DEFAULT), sketch_edge.fields(kind)):
+            spin.set_value(value)
+            spin.get_parent().set_visible(bool(edge) and used)
         shadow = obj.shadow if obj else ()
         self.shadow_check.set_active(bool(shadow))
         x, y, color, opacity = shadow or editor_model.SHADOW_DEFAULT
@@ -4306,7 +4353,7 @@ class DesignWorkspace:
         shape = self.project.shapes[source]
         self.change_properties(action=shape.action, stroke=shape.stroke, fill=shape.fill,
                                line_style=shape.line_style, line_width_mm=shape.line_width_mm,
-                               holder=shape.holder, sketch=shape.sketch)
+                               holder=shape.holder, sketch=shape.sketch, edge=shape.edge)
 
     def knife_slice(self, start, end):
         shapes = self.project.shapes

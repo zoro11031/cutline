@@ -68,11 +68,16 @@ def dots(contours, density, size, kind=KIND, *, wait=True):
     centers = _centers(inside, density, size, kind)
     if len(centers) > MAX_DOTS:
         raise ValueError(TOO_DENSE)
+    ring = circle(size)
+    return tuple(tuple((x + dx, y + dy) for dx, dy in ring) for x, y in centers)
+
+
+def circle(size):
+    """A dot around 0, 0."""
     # Within one plotter unit (0.05 mm) of a circle, and never fewer sides than an octagon.
     sides = max(8, math.ceil(math.pi / math.acos(max(0.0, 1 - 0.025 / (size / 2)))))
-    turns = [(size / 2 * math.cos(math.tau * i / sides), size / 2 * math.sin(math.tau * i / sides))
-             for i in range(sides)]
-    return tuple(tuple((x + dx, y + dy) for dx, dy in turns) for x, y in centers)
+    return [(size / 2 * math.cos(math.tau * i / sides), size / 2 * math.sin(math.tau * i / sides))
+            for i in range(sides)]
 
 
 def _centers(contours, density, size, kind):

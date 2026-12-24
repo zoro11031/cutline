@@ -910,7 +910,8 @@ class DesignCanvas(Gtk.DrawingArea):
         line_width = shape.line_width_mm or (2 if selected else 1.25) / scale
         cr.set_line_width(line_width)
         dashes = perforation.pattern(shape.line_style)
-        if shape.sketch:
+        sketched = ()
+        if shape.sketch or shape.edge:
             try:
                 sketched = editor_model.sketch_lines(shape, wait=not dragging) or ()
             except ValueError:      # too dense: Send says so
@@ -926,7 +927,9 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.stroke()
             cr.set_dash([])
         cr.append_path(outline)
-        if not editor_model.outline_cut(shape) and not selected:
+        if shape.edge and sketched and not editor_model.outline_cut(shape):
+            cr.new_path()       # the edge stands in for it, selected or not
+        elif not editor_model.outline_cut(shape) and not selected:
             cr.set_source_rgb(*_rgb(UNSENT_OUTLINE_COLOR))
             cr.set_line_width(1 / scale)
             cr.set_dash([4 / scale, 3 / scale])

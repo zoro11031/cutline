@@ -152,6 +152,8 @@ DESIGN_HELP = {
     "rotate_objects": "Rotate objects with the page when orientation changes: "
                       "clockwise into landscape, counterclockwise into portrait.",
     "sketch_fill": "Fill closed shapes with lines or dots, cut or drawn with the object's action, layer and tool.",
+    "sketch_edge": "Replace the outline with hand-drawn strokes or dots, cut or drawn with the object's action, layer "
+                   "and tool.",
     "sketch_outline": "Cut or draw the outline as well as the fill inside it.",
     "stone_hole": "The diameter cut for each stone. Follows the stone size until changed. "
                   "Make it larger if stones do not drop in.",
@@ -636,6 +638,18 @@ GLOSSARY = (
                 ("Dots per cm²", "Sets how many dots fill each square centimeter."),
                 ("Dot size", "Sets the width of a dot. Each dot is drawn or cut as a small circle."),
                 ("Include outline", DESIGN_HELP["sketch_outline"]),
+            )),
+            ("Sketch edge", (
+                ("Sketch edge", "Sends hand-drawn strokes or dots in place of the outline. The edge uses the object's "
+                                "action, layer and tool holder. A sketched outline does not cut a shape out cleanly, "
+                                "so choose a pen in Send to draw it."),
+                ("Edge pattern", "Hand drawn goes along the outline with strokes that wander a little. Dots are "
+                                 "evenly spaced on the outline. Stipple dots are scattered along it."),
+                ("Strokes", "Sets how many times the outline is drawn."),
+                ("Wander", "Sets how far a stroke may leave the outline."),
+                ("Dot spacing", "Sets the distance between dots along the outline. A dot that would touch another "
+                                "in a sharp corner is left out."),
+                ("Dot size", "Sets the width of a dot. Each dot is drawn or cut as a small circle."),
             )),
             ("Shadow", (
                 ("Shadow", "Adds a copy of the object in one color, offset and printed under it. A shadow is "
