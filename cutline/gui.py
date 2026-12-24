@@ -3787,7 +3787,7 @@ class Window(Adw.ApplicationWindow):
             return
         dialog = Gtk.FileDialog(title="Open Cut Template")
         filt = Gtk.FileFilter()
-        filt.set_name("Cut templates (SVG, DXF, GSD, Studio3, 2MF, StencilCraft)")
+        filt.set_name("Cut templates (SVG, DXF, GSD, Studio3, 2MF, StencilCraft, embroidery)")
         filt.add_pattern("*.svg")
         filt.add_pattern("*.SVG")
         filt.add_pattern("*.dxf")
@@ -3797,6 +3797,8 @@ class Window(Adw.ApplicationWindow):
         filt.add_suffix("gsd")
         filt.add_suffix("2mf")
         filt.add_suffix("stencilcraft")
+        for suffix in sources.EMBROIDERY_SUFFIXES:
+            filt.add_suffix(suffix[1:])
         filters = Gio.ListStore.new(Gtk.FileFilter)
         filters.append(filt)
         dialog.set_filters(filters)
@@ -3853,7 +3855,7 @@ class Window(Adw.ApplicationWindow):
             self.load_artwork_file(path)
         else:
             self.toast(f"Cannot open {path.name}. Use a design, SVG, DXF, GSD, Studio3, AI, EPS, "
-                       "PDF, or Print & Cut ZIP.")
+                       "embroidery, PDF, or Print & Cut ZIP.")
 
     def edit_in_design(self):
         """Open what Send will cut in Design: the design itself, or Send's cut

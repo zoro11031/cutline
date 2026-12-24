@@ -38,7 +38,7 @@ from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, O
 FILL_KINDS = {"color": "Color", "gradient": "Gradient", "pattern": "Pattern"}
 DESIGN_FILTER = ("Designs (*.scc-template *.2mf *.2MF);;"
                  "Artwork (*.svg *.SVG *.dxf *.DXF *.gsd *.GSD *.studio3 *.STUDIO3 *.pdf *.PDF *.ai *.AI *.eps *.EPS "
-                 "*.stencilcraft *.STENCILCRAFT)")
+                 f"*.stencilcraft *.STENCILCRAFT {' '.join(sources.EMBROIDERY_PATTERNS)})")
 ACTION_LABELS = {"Cut": "Cut", "Score": "Score", "None": "None (not cut)"}
 # One clipboard for every Design document, so an outline traced on one page
 # can be pasted into a new one, as in Studio's template workflow.

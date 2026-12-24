@@ -37,7 +37,8 @@ from .qt_controls import (AdaptiveActions, Form, Page, add_hint, SectionColumn, 
                           workspace_tools)
 
 APP_ID = "io.github.zoro11031.Cutline"
-ARTWORK_FILTER = "Cut templates (*.svg *.SVG *.dxf *.DXF *.gsd *.GSD *.studio3 *.STUDIO3 *.2mf *.2MF *.stencilcraft *.STENCILCRAFT)"
+ARTWORK_FILTER = ("Cut templates (*.svg *.SVG *.dxf *.DXF *.gsd *.GSD *.studio3 *.STUDIO3 *.2mf *.2MF *.stencilcraft *.STENCILCRAFT "
+                  f"{' '.join(sources.EMBROIDERY_PATTERNS)})")
 from . import cutters
 from . import send_sections
 
@@ -2198,7 +2199,7 @@ class Window(QMainWindow):
             self.load_artwork(path)
         else:
             self.message(f"Cannot open {path.name}. Supported formats: design, SVG, DXF, GSD, Studio3, Ai, EPS, "
-                         "PDF, or Print & Cut ZIP.")
+                         "embroidery, PDF, or Print & Cut ZIP.")
 
     def edit_in_design(self):
         """Open what Send will cut in Design: the design itself, or Send's
