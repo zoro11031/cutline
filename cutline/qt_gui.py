@@ -190,7 +190,7 @@ class Window(QMainWindow):
         self._adopting = False       # true while Design is being given Send's job as its document
         self._followed = None        # what the untouched design was last drawn from
         self.design_follows = True   # whether Send's job may draw the design again (not a blank page started from Send)
-        self._sent_project = None    # the design as it stood when Send was last put on view
+        self._sent_project = self._sent_document = None    # the design, and its tab, when Send was last put on view
 
         # One window: Design fills it, and Send is a tab of Design's dock. The style sheet is on
         # this holder, so what is built before the design exists takes it too.
@@ -4530,7 +4530,7 @@ class Window(QMainWindow):
         finally:
             self._switching -= 1
         if on:
-            self._sent_project = self.design.project
+            self._sent_project, self._sent_document = self.design.project, self.design.document
             self.preview.render_sheet()   # on the mat and under the rulers the design shows now
             self.preview.show()
             self.preview.raise_()
@@ -4555,7 +4555,8 @@ class Window(QMainWindow):
         """The design changed while Send covers it (Undo, a toolbar command, a
         file opened): show it, so the change is seen. Send takes the design
         again when its tab is next chosen."""
-        if (self.send_open and not self._adopting and self.design.project != self._sent_project
+        if (self.send_open and not self._adopting
+                and (self.design.project != self._sent_project or self.design.document is not self._sent_document)
                 and self.may_open_design(quiet=True)):
             self.show_workspace(False)
 
@@ -4620,10 +4621,12 @@ class Window(QMainWindow):
         self.design.document.placeholder = follows and self.own_layout()
         self.design.device = plan.device
         self.design.second_holder_action.setEnabled(plan.device.two_tools)
-        self.forget_sent_design()
+        if follows or self.reviewed_design is None:
+            self.forget_sent_design()
+        # else a blank page beside the design Send still holds: that one's later edits must still count
         self.design_follows = follows
         self._followed = self.follow_key(plan)
-        self._sent_project = self.design.project
+        self._sent_project, self._sent_document = self.design.project, self.design.document
 
     def follow_key(self, plan):
         """What job_project draws a design from. The same key draws the same design."""
@@ -4761,8 +4764,10 @@ class Window(QMainWindow):
         if self.send_open and not self._adopting:
             if self.may_open_design(quiet=True):
                 self.show_workspace(False)
-            else:
+            elif self.settings_locked():
                 self.may_open_design()   # says why Send stays on view
+            else:   # not a question: closing the window goes through the tabs as well
+                self.message("Matched cut paths are locked to the printed sheet. Edit or clear the match in Printed Sheet.")
         self.refresh_send()
 
     def show_open_design(self, document):

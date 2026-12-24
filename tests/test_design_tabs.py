@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from cutline import editor_model, open_designs, send_sections
+from cutline import design_tiles, editor_model, open_designs, presets, send_sections, twomf
 from cutline.editor_model import Layer, Project, Shape
 
 try:
@@ -230,6 +230,79 @@ class TabChecks:
         self.assertTrue(self.design_shown(), "Design says why and stays open")
         self.assertEqual(self.refusal(), send_sections.OTHER_DESIGN)
 
+    def test_a_layered_cut_file_sent_from_another_tab_keeps_its_layers(self):
+        package = self.folder / "layers.2mf"
+        layered = page(Shape("Rectangle", 20, 20, 30, 30, layer="Kiss"), Shape("Ellipse", 80, 20, 30, 30, layer="Die"),
+                       layers=(Layer("Die"), Layer("Kiss")))
+        vinyl = presets.Preset("Tab test vinyl", "Settings you saved.", "derived",
+                               dict(force=11, speed=4, passes=1, depth=2, blade_diameter_mm=0.9))
+        saved = mock.patch.object(presets, "user_dir", return_value=self.folder / "presets")
+        saved.start()
+        self.addCleanup(saved.stop)
+        twomf.write(package, None, [vinyl], vinyl.name, layered)
+        self.open_cut_file(package)
+        self.window.edit_in_design()
+        document, layers = self.design.document, self.design.project.layers
+        self.assertEqual([layer.name for layer in layers], ["Die", "Kiss"])
+        self.design.open_document(CIRCLE, None, "circle.svg")
+        self.design.show_design(document)
+        for _time in range(2):
+            self.send()
+            self.assertIs(self.design.document, document)
+            self.assertEqual(self.design.project.layers, layers)
+            self.assertNotIn(self.refusal(), (send_sections.DESIGN_PENDING, send_sections.OTHER_DESIGN))
+            self.assertEqual({path.layer for path in self.artwork().paths}, {("Die",), ("Kiss",)})
+            self.back_to_design()
+
+    def test_a_blank_page_started_from_send_does_not_hide_later_edits(self):
+        self.two()
+        self.send()
+        self.draw_in_design()
+        self.assertIsNot(self.design.document, self.circle)
+        self.send()
+        self.assertTrue(self.design_shown(), "the open tab is blank: there is nothing of it to cut")
+        self.design.show_design(self.circle)
+        self.edit()
+        self.window.show_send()     # what the Cutter menu's commands do: nothing is handed over
+        self.assertEqual(self.refusal(), send_sections.DESIGN_PENDING)
+        self.back_to_design()
+        self.send()
+        self.assertEqual(self.sending(), self.outline(self.circle.history.current))
+
+    def test_an_export_leaves_an_unedited_design_as_it_is(self):
+        self.use_cut_file(page(Shape("Rectangle", 5, 5, 10, 10)))
+        self.window.edit_in_design()
+        document, project = self.design.document, self.design.project
+        path = self.export(CIRCLE)
+        with mock.patch.object(self.window, "measure_sheet"):
+            self.assertTrue(self.window.open_exported_bundle(path, project, document))
+        self.assertIs(self.design.document, document)
+        self.assertEqual(self.design.project, project)
+
+    def test_closing_the_window_over_a_print_and_cut_file_asks_only_about_changes(self):
+        self.two()
+        self.edit()
+        self.design.show_design(self.square)
+        self.edit()
+        with mock.patch.object(self.window, "measure_sheet"):
+            self.open_bundle(self.export(page(Shape("Ellipse", 60, 60, 20, 20))))
+        self.window.show_send()
+        self.answer("discard", then="discard")
+        self.assertTrue(self.close_window())
+        self.assertEqual(self.asked, 2)
+
+    def test_an_equal_design_opened_over_send_comes_on_view(self):
+        self.two()
+        self.send()
+        self.assertFalse(self.design_shown())
+        self.design.open_document(CIRCLE, None, "copy.svg")
+        self.assertTrue(self.design_shown())
+
+    def export(self, project):
+        """A Print & Cut file of this design, as Tile Design writes it."""
+        plan = design_tiles.plan(project, design_tiles.Options(215.9, 279.4))
+        return design_tiles.export_print_and_cut(self.folder / "export.zip", plan, cutter="Silhouette Cameo 4")
+
     def test_a_file_opened_in_send_gives_way_to_a_chosen_tab(self):
         self.two()
         self.use_cut_file(page(Shape("Rectangle", 5, 5, 10, 10)))
@@ -372,6 +445,7 @@ class QtTabTests(TabChecks, unittest.TestCase):
             return answers.pop(0)
 
         for patch in (mock.patch.object(QMessageBox, "question", side_effect=question),
+                      mock.patch.object(QMessageBox, "exec", side_effect=lambda *_: question() and 0),
                       mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(path), ""))):
             patch.start()
             self.addCleanup(patch.stop)
@@ -405,6 +479,15 @@ class QtTabTests(TabChecks, unittest.TestCase):
     def use_cut_file(self, project):
         self.window.forget_sent_design()
         self.window.use_artwork(project.artwork("Cut"), "part.svg", kind=qt_gui.sources.CUT_FILE)
+
+    def open_cut_file(self, path):
+        self.window.load_artwork(path)
+
+    def open_bundle(self, path):
+        self.window.load_bundle(path)
+
+    def draw_in_design(self):
+        self.window.open_design(blank=True)
 
     def hold_bundle(self, path):
         self.window.bundle, self.window.pdf = mock.Mock(rows=[{}]), path
@@ -571,10 +654,10 @@ class GtkTabTests(TabChecks, unittest.TestCase):
         self.window.on_edit_template()
 
     def show_design_view(self):
-        self.window.workspaces.set_visible_child(self.design.view)
+        self.window.show_workspace(False)
 
     def design_shown(self):
-        return self.window.workspaces.get_visible_child() is self.design.view
+        return not self.window.send_open
 
     def refusal(self):
         return gui.sheet_refusal(self.window)
@@ -582,12 +665,21 @@ class GtkTabTests(TabChecks, unittest.TestCase):
     def use_cut_file(self, project):
         self.window.set_artwork(project.artwork("Cut"), "part.svg", kind=gui.sources.CUT_FILE)
 
+    def open_cut_file(self, path):
+        self.window.load_artwork_file(path)
+
+    def open_bundle(self, path):
+        self.window.load_bundle_path(path)
+
+    def draw_in_design(self):
+        self.window.on_edit_template(blank=True)
+
     def hold_bundle(self, path):
         self.window.pdf_bundle, self.window.pdf_path = mock.Mock(rows=[{}]), path
         self.addCleanup(setattr, self.window, "pdf_bundle", None)
 
     def handoff(self):
-        with mock.patch.object(self.window, "review_design") as review, mock.patch.object(self.window, "leave_design"):
+        with mock.patch.object(self.window, "review_design") as review, mock.patch.object(self.window, "show_send"):
             self.window.send_from_design()
         return ("apply" if review.called else "keep",)
 

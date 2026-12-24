@@ -4423,9 +4423,12 @@ class Window(Adw.ApplicationWindow):
         return True
 
     def job_project(self, plan, *, blank=False):
-        """Send's job as a design: its sheet, mat and marks, and its cut paths as shapes."""
+        """Send's job as a design: its sheet, mat and marks, and its cut paths as shapes. A .2mf
+        open in Send is the design inside it, with its layers, not its cut paths."""
         from .editor_model import Project, Registration, card_shapes, editable_import
 
+        if not blank and (packaged := self.packaged_project()) is not None:
+            return packaged
         shapes = () if blank else (self.template_shapes or (
             editable_import(self.imported)[0] if self.imported else card_shapes(plan.paths, len(plan.grid.cards))))
         registration = Registration.from_marks(plan.marks) if plan.registration else None
@@ -4447,7 +4450,9 @@ class Window(Adw.ApplicationWindow):
             self._adopting = False
         self.design.cutter = plan.device
         self.design.menu_actions.lookup_action('holder-2').set_enabled(plan.device.two_tools)
-        self.forget_sent_design()
+        if follows or self.reviewed_design is None:
+            self.forget_sent_design()
+        # else a blank page beside the design Send still holds: that one's later edits must still count
         self.design.document.placeholder = follows and not (self.imported or self.template_shapes)
         self.design_follows = follows
         self._followed = self.follow_key(plan)
@@ -4515,9 +4520,6 @@ class Window(Adw.ApplicationWindow):
         except ValueError as error:
             self.toast(str(error))
             return
-        if not blank and (packaged := self.packaged_project()) is not None:
-            project = packaged   # the design inside a .2mf, with its layers, not its cut paths
-
         self.give_design(project, plan, follows=not blank, own_tab=True)
         self.show_workspace(False)
         if problem := editor_model.unsaveable(project):   # a cut file's page may be longer than a design's
@@ -4722,15 +4724,17 @@ class Window(Adw.ApplicationWindow):
             self.apply_project_page(project)
         finally:
             self._suppress = False
+        # Before the job is built, which draws a design nobody has worked on again from Send's paths.
+        self.reviewed_design, self.reviewed_document = project, self.design.document
         self.set_artwork(artwork, self.design.document.name, group_defaults, kind=sources.DESIGN,
                          group_overrides=send_overrides(project, artwork))
-        self.reviewed_design, self.reviewed_document = project, self.design.document
         self.show_send()
         self.stack.set_visible_child_name("cut")
         return True
 
     def set_artwork(self, artwork, name, group_defaults=None, *, kind=None, group_overrides=None):
-        self.forget_sent_design()
+        if kind != sources.DESIGN:
+            self.forget_sent_design()
         self.imported = artwork
         self.set_matrix_copy(None, restore_marks=kind != sources.DESIGN)   # a design brings its own setting
         self.source_kind = kind or (sources.CARD if artwork is None else sources.CUT_FILE)
@@ -5048,7 +5052,11 @@ class Window(Adw.ApplicationWindow):
     def open_exported_bundle(self, path, project, document=None):
         """Export Print & Cut from Design: open it in Printed Sheet straight
         away instead of a trip through the file manager. Returns whether it opened."""
-        if self._job_locked or self._sending or not self.load_bundle_path(path):
+        if self._job_locked or self._sending:
+            return False
+        follows, self.design_follows = self.design_follows, False   # the export's sheet is not drawn over its design
+        if not self.load_bundle_path(path):
+            self.design_follows = follows
             return False
         self.exported_design = (path, project)
         # The design it was exported from, which may no longer be the one in the open tab.

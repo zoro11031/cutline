@@ -21,7 +21,7 @@ class TestReleasePackages(unittest.TestCase):
                     if step.get("uses", "").startswith("actions/download-artifact@"))
         reuse, = (step["run"] for step in steps if "gh run download" in step.get("run", ""))
         check, = (step["run"] for step in steps if "Missing dist/" in step.get("run", ""))
-        uploads = {step["with"]["name"]: step["with"]["path"] for job in jobs.values() for step in job["steps"]
+        uploads = {step["with"]["name"]: step["with"]["path"] for job in jobs.values() for step in job.get("steps", ())
                    if step.get("uses", "").startswith("actions/upload-artifact@")}
         self.assertIn("rpm", jobs["publish"]["needs"])
         self.assertRegex(pattern, r"^\{[a-z,-]+\}$")
