@@ -4310,8 +4310,16 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(design.project.shapes[1], shapes[1])
         self.assertAlmostEqual(design.line_width.get_value(), editor_model.PRINTED_LINE_MM)
         design.set_selection((0, 1))
-        self.assertEqual((design.line_cap.get_selected(), design.print_line.get_active()),
-                         (gui.Gtk.INVALID_LIST_POSITION, False))
+        self.assertEqual((design.line_cap.get_selected_item().get_string(), design.print_line.get_active()),
+                         ('Mixed', False))
+        self.assertEqual(design.action.get_selected_item().get_string(), 'Cut')
+        design.line_cap.set_selected(2)   # what the last object had, which a stale picker would ignore
+        self.assertEqual({shape.line_cap for shape in design.project.shapes}, {'round'})
+        self.assertEqual([item.get_string() for item in design.line_cap.get_model()], list(editor_model.LINE_CAPS.values()))
+        design.commit(shapes, (0,))
+        design.line_cap.set_selected(2)
+        design.line_corner.set_selected(1)
+        design.print_line.set_active(True)
         # The canvas covers what the sheet prints.
         for cap in editor_model.LINE_CAPS:
             shape = replace(line, line_cap=cap, line_width_mm=4)

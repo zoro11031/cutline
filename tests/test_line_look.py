@@ -85,7 +85,7 @@ class TestLineLook(unittest.TestCase):
     def test_project_files_keep_the_look_and_older_designs_are_unchanged(self):
         project = model.Project(200, 200, (replace(LINE, line_cap="round", line_corner="round"),))
         document = json.loads(json.dumps(model.project_document(project)))
-        self.assertEqual(document["version"], 21)
+        self.assertEqual(document["version"], 23)
         self.assertEqual(model.project_from_document(document), project)
         plain = model.project_document(model.Project(200, 200, (model.Shape("Line"),)))
         self.assertEqual(plain["version"], 2)

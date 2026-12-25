@@ -1887,7 +1887,7 @@ def project_version(project):
     if any(shape.kind == "Compound" and shape.handles for shape in project.shapes):
         version = 20
     if any(shape.line_corner != "corner" or shape.line_cap != "flat" or shape.print_line for shape in project.shapes):
-        version = 21
+        version = 23
     return version
 
 
@@ -2210,7 +2210,7 @@ def load_project(path, legacy_registration=None):
 
 def project_from_document(document, legacy_registration=None):
     """A project from its saved JSON, every field checked (a .2mf carries one)."""
-    if not isinstance(document, dict) or document.get("version") not in range(1, 22):
+    if not isinstance(document, dict) or document.get("version") not in range(1, 24):
         raise ValueError("Unsupported template project version.")
     page = document.get("page_mm")
     if not isinstance(page, list) or len(page) != 2 or not all(_number(v, 1) for v in page):
@@ -2279,7 +2279,7 @@ def project_from_document(document, legacy_registration=None):
                      shape.line_style in LINE_STYLES and _number(shape.line_width_mm, 0, 5) and
                      shape.line_corner in LINE_CORNERS and shape.line_cap in LINE_CAPS and
                      type(shape.print_line) is bool and
-                     (document["version"] >= 21 or not {"line_corner", "line_cap", "print_line"} & item.keys()) and
+                     (document["version"] >= 23 or not {"line_corner", "line_cap", "print_line"} & item.keys()) and
                      (shape.group is None or (type(shape.group) is int and shape.group > 0)) and
                      isinstance(shape.layer, str) and len(shape.layer) <= 100 and "\0" not in shape.layer and
                      (not shape.layer or document["version"] >= 4) and
