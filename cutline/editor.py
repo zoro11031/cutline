@@ -96,6 +96,19 @@ def design_icon_button(tool, *, toggle=False, size=36, icon_size=20):
     return button
 
 
+def show_choice(picker, choices, values):
+    """Selects the one value the selected objects share, or an added "Mixed" entry. GTK 4.24
+    keeps the old choice when a DropDown is set to INVALID_LIST_POSITION; 4.14 cleared it."""
+    names, count = picker.get_model(), len(choices)
+    shared = next(iter(values)) if len(values) == 1 else None
+    if shared in choices:
+        picker.set_selected(tuple(choices).index(shared))
+        names.splice(count, names.get_n_items() - count, [])
+    else:
+        names.splice(count, names.get_n_items() - count, ['Mixed' if values else ''])
+        picker.set_selected(count)
+
+
 def tool_image(tool, size=20):
     icon = Gtk.DrawingArea(content_width=size, content_height=size)
     icon.set_draw_func(draw_tool_icon, tool)
@@ -3949,7 +3962,7 @@ class DesignWorkspace:
                               ('line_cap', editor_model.LINE_CAPS)):
             picker, values = getattr(self, name), {getattr(shapes[index], name) for index in indices}
             picker.set_sensitive(bool(indices))
-            picker.set_selected(tuple(choices).index(values.pop()) if len(values) == 1 else Gtk.INVALID_LIST_POSITION)
+            show_choice(picker, tuple(choices), values)
         self.print_line.set_sensitive(bool(indices))
         self.print_line.set_active(bool(indices) and all(shapes[index].print_line for index in indices))
         self.line_width.set_sensitive(bool(indices))
@@ -4008,16 +4021,12 @@ class DesignWorkspace:
                     self.shadow_opacity.get_parent()):
             row.set_visible(bool(shadow))
         self.action.set_sensitive(bool(indices))
-        object_actions = {shapes[index].action for index in indices}
-        self.action.set_selected(ACTIONS.index(object_actions.pop()) if len(object_actions) == 1
-                                 else Gtk.INVALID_LIST_POSITION)
+        show_choice(self.action, ACTIONS, {shapes[index].action for index in indices})
         layers = editor_model.layer_list(self.project)
         self.object_layers = tuple(layer.name for layer in layers)
         self.object_layer_names.splice(0, self.object_layer_names.get_n_items(), list(self.object_layers))
         on = {editor_model.layer_of(self.project, shapes[index], layers) for index in indices}
-        self.object_layer.set_selected(self.object_layers.index(next(iter(on)))
-                                       if len(on) == 1 and next(iter(on)) in self.object_layers
-                                       else Gtk.INVALID_LIST_POSITION)
+        show_choice(self.object_layer, self.object_layers, on)
         self.object_layer.set_sensitive(bool(indices))
         self.rename_button.set_sensitive(len(indices) == 1)
         self.lock_button.set_sensitive(bool(indices))
