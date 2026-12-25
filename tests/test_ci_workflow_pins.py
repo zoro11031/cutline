@@ -7,8 +7,12 @@ the tag kept in a trailing comment for whoever bumps it.
 
 The workflows are parsed, so a quoted or flow-style step is read as the runner reads it. A checkout
 of another repository with no `ref:` is reported too: it follows a branch, the most movable of all.
+
+What python.yml downloads is checked against a hash kept in this repo: the Python packages and the Rust installer.
 """
+import os
 import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -78,3 +82,39 @@ def test_the_check_passes_a_workflow_pinned_throughout__control():
     pinned = (f"      - uses: actions/checkout@{ID} # v4\n        with:\n          repository: o/tool\n"
               f"          ref: {ID} # v0.5.2\n      - run: echo ok\n")
     assert movable(JOB + pinned) == []
+
+
+def _python_yml():
+    return yaml.safe_load((ROOT / ".forgejo" / "workflows" / "python.yml").read_text())
+
+
+def _runs(job):
+    return [s["run"] for s in _python_yml()["jobs"][job]["steps"] if "run" in s]
+
+
+@pytest.mark.parametrize("job, listed", [("test", "tests/requirements-ci.txt"), ("qt", "tests/requirements-ci-qt.txt")])
+def test_packages_are_installed_by_hash(job, listed):
+    installs = [line for run in _runs(job) for line in run.splitlines() if "pip install" in line and "if [ -f" not in line]
+    assert len(installs) == 1
+    assert installs[0].endswith(f"pip install -q --require-hashes --only-binary=:all: -r {listed}")
+    assert (ROOT / listed).is_file()
+
+
+@pytest.mark.parametrize("job", ["test", "qt"])
+def test_a_changed_rust_installer_is_refused_before_it_runs(job, tmp_path):
+    """The step itself, on a machine with no cargo, given an installer that is not the pinned one."""
+    (script,) = [run for run in _runs(job) if "rustup" in run]
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for name in ("sh", "bash", "mkdir", "mktemp", "flock", "sha256sum", "chmod", "rm", "cat"):
+        (tools / name).symlink_to(next(p for d in ("/usr/bin", "/bin") if (p := Path(d) / name).exists()))
+    # curl writes the payload to its -o file, or to stdout as the old pipe took it
+    (tools / "curl").write_text('#!/bin/sh\nout=/dev/stdout\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done\n'
+                                'printf "#!/bin/sh\\n: > \\"$HOME/RAN\\"\\nexit 1\\n" > "$out"\n: > "$HOME/FETCHED"\n')
+    (tools / "curl").chmod(0o755)
+    env = {"PATH": str(tools), "HOME": str(tmp_path), "TMPDIR": str(tmp_path), "GITHUB_PATH": os.devnull,
+           "GITHUB_ENV": os.devnull, **{k: str(v) for k, v in _python_yml().get("env", {}).items()}}
+    r = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert (tmp_path / "FETCHED").exists(), r.stderr
+    assert not (tmp_path / "RAN").exists()
+    assert r.returncode != 0
