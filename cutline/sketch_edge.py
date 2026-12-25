@@ -151,4 +151,6 @@ def _centers(lines, spacing, size, scattered):
             if all(math.dist((x, y), dot) >= size - 1e-9 for dot in near):
                 cells.setdefault((column, row), []).append((x, y))
                 placed.append((x, y))
+                if len(placed) > MAX_DOTS:      # even the shortest outline gets a dot
+                    raise ValueError(TOO_DENSE)
     return placed

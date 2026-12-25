@@ -1050,6 +1050,15 @@ class TestSketchEdgeDensity(unittest.TestCase):
                 self.assertEqual(verdict, "invalid")
                 self.assertIn(reason, said)
 
+    def test_many_outlines_shorter_than_the_spacing_are_counted(self):
+        rings = [(((x, y), (x + 1, y), (x, y + 1)), True) for x in range(0, 200, 2) for y in range(0, 200, 2)]
+        with self.assertRaisesRegex(ValueError, "Increase its dot spacing"):
+            sketch_edge.marks(rings, ("dots", 100, 0.2))
+        self.assertEqual(len(sketch_edge.marks(rings[:4000], ("dots", 100, 0.2))), 4000)
+        # The two ends of a line shorter than a dot share one.
+        lines = [((ring[0], (ring[0][0] + 0.1, ring[0][1])), False) for ring, _closed in rings[:4000]]
+        self.assertEqual(len(sketch_edge.marks(lines, ("dots", 100, 0.2))), 4000)
+
     def test_ordinary_edges_are_not(self):
         for edge in (("dots", 2, 0.8), ("stipple", 2, 0.8), ("sketch", 3, 0.4)):
             with self.subTest(edge=edge):
