@@ -100,6 +100,8 @@ class TestSketchPatterns(unittest.TestCase):
         return em.sketch_lines(replace(BOX, sketch=(kind, spacing, angle, True), **changes))
 
     def test_every_pattern_stays_inside_the_shape_and_out_of_its_holes(self):
+        """PASSES ON BASE: upstream's test, merged from zoro11031/cutline ed97093; it loops over the patterns there are,
+        and the fork's three already stayed inside."""
         star = replace(BOX, kind="Path", points=STAR, width=60, height=60)
         holed = em.compound_shape((ring(10, 10, 50), ring(25, 25, 20)))
         for kind in sketch.PATTERNS:

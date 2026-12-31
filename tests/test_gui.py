@@ -121,6 +121,25 @@ class TestDesignWorkspace(unittest.TestCase):
         self.run_threads_inline(win)
         self.run_palette([command for command in win.palette_commands() if command.category != 'Material'])
 
+    def test_the_palette_measures_a_print_file_only_when_its_button_would(self):
+        """PASSES ON BASE: the merge of upstream 0.10.0 conflicted with this command, and no test held it."""
+        win = self.make_window()
+        with mock.patch.object(win, 'measure_sheet') as measure, mock.patch.object(win, 'toast') as toast:
+            check = next(command for command in win.palette_commands() if command.label == 'Check PDF Marks')
+            self.assertFalse(win.measure_button.get_sensitive(), 'no print file is open')
+            check.callback()
+            measure.assert_not_called()
+            toast.assert_called_once()
+
+    def test_open_and_edit_in_design_wrap_where_send_is_narrow(self):
+        """PASSES ON BASE: the merge of upstream 0.10.0 conflicted with this row, and no test held it."""
+        win = self.make_window()
+        buttons = (win.open_artwork_button, win.draw_in_design_btn)
+        row = buttons[0].get_parent()
+        self.assertIs(row, buttons[1].get_parent())
+        width = lambda widget: widget.measure(gui.Gtk.Orientation.HORIZONTAL, -1)[0]  # noqa: E731
+        self.assertLessEqual(width(row), max(map(width, buttons)), 'the row is no wider than its wider button')
+
     def test_every_design_palette_command_runs(self):
         """PASSES ON BASE: upstream's test, merged from zoro11031/cutline 4581401; the fork already behaved this way."""
         win = self.make_window()
@@ -3886,6 +3905,8 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertFalse(design.project.mirrored)
         self.assertFalse(design.emboss_mirror.get_active())
         # The panel is up to date when its tab is chosen by hand, and after Send had the dock.
+        design.refresh_objects((0,))
+        self.assertTrue(design.emboss_button.get_sensitive())
         design.dock_tabs.select('page')
         design.refresh_objects(())
         design.dock_tabs.select('emboss')
