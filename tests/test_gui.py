@@ -8,7 +8,7 @@ from pathlib import Path
 import unittest
 import types
 from unittest import mock
-from cutline import desktop_help, config, corner_test, cutters, editor_model, graphtec, importer, job, linux_usb, presets, starting_guide
+from cutline import desktop_help, config, corner_test, cutters, editor_model, graphtec, importer, job, linux_usb, presets, sketch, starting_guide
 from cutline.design_tools import GTK_TOOL_NAMES
 from tests.test_vector_editing import compound_project
 from tests.test_sticker_print import make_image
@@ -2656,17 +2656,34 @@ class TestDesignWorkspace(unittest.TestCase):
         design.change_history(design.history.undo)
         self.assertEqual(design.project.shapes[0].sketch, (4, 0, True, True))
         design.refresh_objects((0,))
-        design.sketch_pattern.set_selected(2)
+        design.sketch_pattern.set_selected(list(sketch.PATTERNS).index('stipple'))
         self.assertEqual(design.project.shapes[0].sketch, ('stipple', 20, 0.8, True))
         self.assertTrue(design.stipple_density.get_parent().get_visible())
         self.assertFalse(design.sketch_spacing.get_parent().get_visible())
         design.stipple_size.set_value(1.2)
         self.assertEqual(design.project.shapes[0].sketch, ('stipple', 20, 1.2, True))
+        design.sketch_pattern.set_selected(list(sketch.PATTERNS).index('spiral'))
+        self.assertEqual(design.project.shapes[0].sketch, ('spiral', 2, 0, True))
+        self.assertTrue(design.sketch_spacing.get_parent().get_visible())
+        self.assertFalse(design.sketch_angle.get_parent().get_visible(), 'a spiral has no angle')
         design.canvas.draw(design.canvas, cairo.Context(surface), 400, 300)
         design.refresh_objects((0,))
         design.sketch_check.set_active(False)
         self.assertEqual(design.project.shapes[0].sketch, ())
         self.assertFalse(design.sketch_outline.get_visible())
+
+        self.assertFalse(design.edge_pattern_row.get_visible())
+        design.edge_check.set_active(True)
+        self.assertEqual(design.project.shapes[0].edge, ('sketch', 2, 0.4))
+        design.edge_strokes.set_value(3)
+        self.assertEqual(design.project.shapes[0].edge, ('sketch', 3, 0.4))
+        self.assertFalse(design.edge_size.get_parent().get_visible())
+        design.edge_pattern.set_selected(1)
+        self.assertEqual(design.project.shapes[0].edge, ('dots', 2, 0.8))
+        self.assertTrue(design.edge_size.get_parent().get_visible())
+        design.canvas.draw(design.canvas, cairo.Context(surface), 400, 300)
+        design.edge_check.set_active(False)
+        self.assertEqual(design.project.shapes[0].edge, ())
 
     def test_gradient_and_pattern_fills_from_line_and_fill(self):
         import cairo
@@ -3149,6 +3166,48 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIsNone(win.matrix_copy, 'another file is not copied unasked')
         self.assertTrue(win.r_register.get_active())
 
+    def test_nest_job_packs_the_job_and_gives_it_back(self):
+        from cutline import nest_job
+        win = self.make_window()
+        self.assertIsNone(win.open_nest_job())
+        project = editor_model.Project(900, 900, tuple(
+            editor_model.Shape('Rectangle', 200 * i, 150 * i, 30, 40) for i in range(5)))
+        artwork = project.artwork('Cut')
+        win.set_artwork(artwork, 'part.svg')
+        win.r_sheet.set_selected(sorted(gui.geometry.SHEETS).index('Letter'))
+        self.assertTrue(win.r_register.get_active())
+        self.assertTrue(win.nest_job_action.get_enabled())
+        self.assertIn('workspace.nest-job', [action for _label, _accel, action in
+                                             self.menu_entries(win.design.menu_bar.get_menu_model())])
+        dialog = win.open_nest_job()
+        self.assertTrue(dialog.marks_note.get_visible())
+        self.assertFalse(dialog.remove_button.get_visible())
+        dialog.margin.set_value(100)
+        self.assertFalse(dialog.apply_button.get_sensitive(), 'five do not fit in 16 mm')
+        dialog.margin.set_value(6)
+        dialog.apply_button.emit('clicked')
+        self.assertEqual(win.job.blocked, [])
+        self.assertLess(max(y for p in win.job.paths for _, y in p.points), 100)
+        self.assertIs(win.imported, artwork, 'Edit in Design still opens the original')
+        self.assertFalse(win.r_register.get_active())
+        win.r_register.set_active(True)
+        self.assertIn(nest_job.REGISTRATION_ERROR, win.job.blocked)
+        win.r_register.set_active(False)
+
+        dialog = win.open_matrix_copy()
+        dialog.columns.set_value(1)
+        dialog.apply_button.emit('clicked')
+        self.assertEqual(len(win.job.paths), 10)
+        win.open_matrix_copy().remove_button.emit('clicked')
+        self.assertEqual(len(win.job.paths), 5)
+        win.open_nest_job().remove_button.emit('clicked')
+        self.assertIsNone(win.job_nest)
+        self.assertTrue(win.r_register.get_active(), 'the scan it turned off is back on')
+        win.open_nest_job().apply_button.emit('clicked')
+        win.set_artwork(artwork, 'next.svg')
+        self.assertIsNone(win.job_nest, 'another file is not nested unasked')
+        self.assertTrue(win.r_register.get_active())
+
     def test_a_package_without_marks_stays_without_them_after_matrix_copy(self):
         from cutline import twomf
         win = self.make_window()
@@ -3163,6 +3222,57 @@ class TestDesignWorkspace(unittest.TestCase):
             win.open_any_path(package)
         self.assertFalse(win.r_register.get_active(), 'nothing is printed to scan for')
         self.assertFalse(win.job.registration)
+
+    def test_copies_on_several_sheets_wait_for_each_one_to_be_loaded(self):
+        from contextlib import nullcontext
+        from cutline import cutters, matrix_copy, transport
+        win = self.make_window()
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 40),))
+        win.set_artwork(project.artwork('Cut'), 'part.svg')
+        dialog = win.open_matrix_copy()
+        self.assertFalse(dialog.show_sheet.get_visible())
+        dialog.several.set_active(True)
+        dialog.total.set_value(10)   # 2 x 2 on a sheet
+        self.assertEqual(dialog.show_sheet.get_model().get_n_items(), 3)
+        self.assertEqual(len(dialog.preview.scene.paths), 4)
+        dialog.show_sheet.set_selected(2)
+        self.assertEqual(len(dialog.preview.scene.paths), 2)
+        dialog.apply_button.emit('clicked')
+        self.assertTrue(win.copy_sheet.get_visible())
+        self.assertEqual((win.copy_sheet.get_selected(), len(win.job.paths)), (0, 4), 'starts at the first')
+        win.copy_sheet.set_selected(2)
+        self.assertEqual(len(win.job.paths), 2)
+        win.copy_sheet.set_selected(0)
+        sent, errors = [], []
+
+        def cut(_link, steps, **_options):
+            if errors:
+                raise errors.pop()
+            sent.append(steps)
+
+        def answer():
+            win._cut_response(None, 'cut', win.job, win._connection())
+            self.run_until(lambda: not win._sending)
+            self.run_until(lambda: not gui.GLib.MainContext.default().pending())
+
+        with mock.patch.object(cutters, 'open_link', return_value=nullcontext(None)), \
+             mock.patch.object(cutters, 'usb_refusal', return_value=''), \
+             mock.patch.object(win, 'wireless_ready', return_value=True), \
+             mock.patch.object(transport, 'run_when_ready', side_effect=cut), \
+             mock.patch.object(win, 'on_cut') as ask:
+            answer()
+            self.assertEqual((len(sent), win.job.copies.sheet, ask.call_count), (1, 2, 1), 'asked, and nothing sent yet')
+            errors.append(transport.CutCanceled('Cut canceled.'))
+            answer()
+            self.assertEqual((len(sent), win.job.copies.sheet, ask.call_count), (1, 2, 1), 'still to be cut')
+            answer()
+            answer()
+            self.assertEqual((len(sent), win.job.copies.sheet, ask.call_count), (3, 1, 2), 'the last asks for nothing')
+            win.set_matrix_copy(matrix_copy.Options(2, 2))
+            win.rebuild()
+            self.assertFalse(win.copy_sheet.get_visible())
+            answer()
+            self.assertEqual((len(sent), ask.call_count), (4, 2))
 
     def test_open_recent_and_save_selection(self):
         win = self.make_window()
@@ -3521,6 +3631,28 @@ class TestDesignWorkspace(unittest.TestCase):
             design.drag_end(gesture, 5, 0)
             self.assertEqual(design.project.shapes[0].radius, 8)
 
+    def test_the_text_box_handle_sets_where_lines_wrap(self):
+        from cutline import design_text, text_box
+        if 'DejaVu Sans' not in design_text.installed_families():
+            self.skipTest('test font DejaVu Sans is not installed')
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        text = design_text.shape(editor_model.TextSpec('one two three', 'DejaVu Sans', 10), 60, 60)
+        design.commit((text,), (0,))
+        from gi.repository import Gdk
+        gesture = mock.Mock()
+        gesture.get_current_event_state.return_value = Gdk.ModifierType(0)
+        with mock.patch.object(design.canvas, 'viewport', return_value=(0, 0, 1)):
+            x, y = text_box.wrap_handle(design.project.shapes, (0,), 1).point
+            design.drag_begin(gesture, x, y)
+            self.assertEqual(design.drag.mode, 'wrap')
+            design.drag_end(gesture, -40, 0)
+        wrapped = design.project.shapes[0]
+        self.assertAlmostEqual(wrapped.text.wrap_mm, text.width - 40, delta=2)
+        self.assertGreater(wrapped.height, text.height * 1.5)
+        self.assertAlmostEqual(design.text_wrap.get_value(), wrapped.text.wrap_mm)
+
     def test_offset_panel_offers_internal_offset_and_round_corners(self):
         win = self.make_window()
         win.on_edit_template()
@@ -3646,6 +3778,122 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIn(f'{len(shown[1].contours)} SS16', design.stone_summary.get_label())
         design.history.undo()
         self.assertEqual(design.project.shapes, shapes)
+
+    def test_single_stones_are_placed_and_removed_by_clicking(self):
+        from gi.repository import Gdk
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 60, 40),)
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects((0,))
+        design.open_panel('rhinestone')
+        design.stone_single.set_active(True)
+        self.assertFalse(design.stone_button.get_sensitive())
+        self.assertEqual(design.preview(), ())
+        gesture = mock.Mock()
+        gesture.get_current_event_state.return_value = Gdk.ModifierType(0)
+        with mock.patch.object(design.canvas, 'viewport', return_value=(0, 0, 2)):
+            def click(x, y, presses=1):
+                design.pick_polygon_point(gesture, presses, 2*x, 2*y)
+                design.drag_begin(gesture, 2*x, 2*y)
+                self.assertIsNone(design.drag)
+
+            click(60, 60)
+            click(100, 60)
+            self.assertEqual(design.selected_indices(), (0,))
+            self.assertEqual(design.project.shapes[0], shapes[0])
+            self.assertEqual(len(design.project.shapes[1].contours), 2)
+            click(103, 60)
+            self.assertEqual(len(design.project.shapes[1].contours), 2, 'too close')
+            click(100, 60, presses=2)
+            self.assertEqual(len(design.project.shapes[1].contours), 2, 'a double-click counts once')
+            click(100, 60)
+            self.assertEqual(len(design.project.shapes[1].contours), 1)
+            self.assertTrue(design.canvas_key(None, Gdk.KEY_Escape, 0, 0))
+        self.assertFalse(design.stone_single.get_active())
+        self.assertTrue(design.stone_button.get_sensitive())
+        for leave in (lambda: design.open_panel('offset'),
+                      lambda: design.tool.set_selected(design.tools.index('Rectangle'))):
+            design.open_panel('rhinestone')
+            design.stone_single.set_active(True)
+            leave()
+            self.assertFalse(design.stone_single.get_active())
+
+    def test_own_stones_and_patterns_in_the_rhinestones_panel(self):
+        from cutline import rhinestone
+
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 60, 40),)
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects((0,))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(gui.config, 'CONFIG_DIR', Path(folder)):
+            design.open_panel('rhinestone')
+            self.assertFalse(design.stone_delete.get_sensitive(), 'standard sizes stay')
+            design.stone_new.emit('clicked')
+            dialog = design.stone_dialog
+            self.assertFalse(dialog.get_response_enabled('save'))
+            dialog.name.set_text('Pearl')
+            dialog.stone.set_value(4)
+            self.assertEqual(dialog.hole.get_value(), 4.5)
+            self.assertTrue(dialog.get_response_enabled('save'))
+            dialog.emit('response::save', 'save')
+            self.assertEqual(rhinestone.saved_stones(), {'Pearl': (4.0, 4.5)})
+            design.stone_pattern_add.emit('clicked')
+            design.stone_size.set_selected(0)
+            design.stone_pattern_add.emit('clicked')
+            self.assertIn('Pearl, SS6', design.stone_pattern_label.get_label())
+            shown = design.preview()
+            design.stone_button.emit('clicked')
+            self.assertEqual(design.project.shapes, shown)
+            self.assertEqual([shape.name for shape in shown[1:]], ['Pearl rhinestones', 'SS6 rhinestones'])
+            design.stone_pattern_clear.emit('clicked')
+            self.assertEqual(design.stone_pattern, ())
+            design.stone_size.set_selected(design.stone_names.index('Pearl'))
+            design.stone_delete.emit('clicked')
+            self.assertEqual(rhinestone.saved_stones(), {})
+            self.assertEqual(design.stone_hole.get_value(), 3.3)
+
+    def test_emboss_applies_what_it_previewed_and_mirroring_is_undoable(self):
+        win = self.make_window()
+        win.on_edit_template()
+        design = win.design
+        shapes = (editor_model.Shape('Rectangle', 30, 40, 60, 40),)
+        design.history = editor_model.History(editor_model.Project(215.9, 279.4, shapes))
+        design.refresh_objects(())
+        design.open_panel('emboss')
+        self.assertFalse(design.emboss_button.get_sensitive())
+        design.refresh_objects((0,))
+        self.assertTrue(design.preview())
+        design.emboss_score.set_active(True)
+        design.emboss_passes.set_value(2)
+        design.emboss_pattern.set_selected(4)
+        self.assertFalse(design.emboss_angle.get_parent().get_visible())
+        self.assertTrue(design.emboss_passes.get_parent().get_visible())
+        shown = design.preview()
+        self.assertEqual(design.project.shapes, shapes, 'a preview never enters the design')
+        design.emboss_button.emit('clicked')
+        self.assertEqual(design.project.shapes, shown)
+        self.assertEqual([shape.holder for shape in shown], [1, 2, 2])
+        design.change_history(design.history.undo)
+        self.assertEqual(design.project.shapes, shapes)
+        design.emboss_mirror.set_active(True)
+        self.assertTrue(design.project.mirrored)
+        design.change_history(design.history.undo)
+        self.assertFalse(design.project.mirrored)
+        self.assertFalse(design.emboss_mirror.get_active())
+        # The panel is up to date when its tab is chosen by hand, and after Send had the dock.
+        design.dock_tabs.select('page')
+        design.refresh_objects(())
+        design.dock_tabs.select('emboss')
+        self.assertFalse(design.emboss_button.get_sensitive())
+        design.show_send()
+        design.refresh_objects((0,))
+        design.show_send(False)
+        self.assertTrue(design.emboss_button.get_sensitive())
 
     def test_undo_and_redo_follow_shift_whatever_caps_lock_does(self):
         from gi.repository import Gdk
@@ -4961,6 +5209,76 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(len(design.history.past), depth + 1)
         design.change_history(design.history.undo)
         self.assertEqual(design.project.shapes, (shape,))
+
+    def test_a_hole_takes_new_points_and_curves_without_releasing_the_compound_path(self):
+        from gi.repository import Gdk
+
+        win = self.make_window()
+        win.present()
+        win.on_edit_template(blank=True)
+        design = win.design
+        shape = editor_model.compound_shape((((40, 40), (100, 40), (100, 100), (40, 100)),
+                                             ((55, 55), (85, 55), (85, 85), (55, 85))))
+        design.commit((shape,), (0,))
+        design.tool.set_selected(design.tools.index('Point Edit'))
+        design.begin_point_edit(70, 55, 4)
+        design.drag_end(None, 0, -32)
+        self.assertEqual([len(ring) for ring in design.project.shapes[0].contours], [4, 5])
+        self.assertEqual(design.active_node(design.project.shapes[0]), 5)
+        design.point_action('Smooth')
+        curved, = design.project.shapes
+        self.assertEqual((curved.kind, len(curved.contours)), ('Compound', 2))
+        self.assertAlmostEqual(min(y for _, y in curved.paths()[1].points), 47, delta=0.2)
+        design.point_action('Break Path')
+        self.assertEqual(design.project.shapes, (curved,))
+        design.point_action('Corner')
+        design.canvas_key(None, Gdk.KEY_Delete, 0, Gdk.ModifierType(0))
+        self.assertEqual([len(ring) for ring in design.project.shapes[0].contours], [4, 4])
+        self.assertEqual(design.active_node(design.project.shapes[0]), 4)
+
+    def test_line_corners_ends_and_print_line_follow_the_selection(self):
+        import cairo
+        from cutline import sticker_print
+
+        win = self.make_window()
+        win.present()
+        win.on_edit_template(blank=True)
+        design = win.design
+        shapes = (editor_model.Shape('Line', 40, 60, 40, 0),
+                  editor_model.Shape('Rectangle', 40, 90, 60, 40, line_width_mm=2))
+        design.commit(shapes, (0,))
+        self.assertFalse(design.print_line.get_active())
+        design.line_cap.set_selected(2)
+        design.line_corner.set_selected(1)
+        design.print_line.set_active(True)
+        line = design.project.shapes[0]
+        self.assertEqual((line.line_cap, line.line_corner, line.print_line, line.line_width_mm),
+                         ('round', 'round', True, editor_model.PRINTED_LINE_MM))
+        self.assertEqual(design.project.shapes[1], shapes[1])
+        self.assertAlmostEqual(design.line_width.get_value(), editor_model.PRINTED_LINE_MM)
+        design.set_selection((0, 1))
+        self.assertEqual((design.line_cap.get_selected_item().get_string(), design.print_line.get_active()),
+                         ('Mixed', False))
+        self.assertEqual(design.action.get_selected_item().get_string(), 'Cut')
+        design.line_cap.set_selected(2)   # what the last object had, which a stale picker would ignore
+        self.assertEqual({shape.line_cap for shape in design.project.shapes}, {'round'})
+        self.assertEqual([item.get_string() for item in design.line_cap.get_model()], list(editor_model.LINE_CAPS.values()))
+        design.commit(shapes, (0,))
+        design.line_cap.set_selected(2)
+        design.line_corner.set_selected(1)
+        design.print_line.set_active(True)
+        # The canvas covers what the sheet prints.
+        for cap in editor_model.LINE_CAPS:
+            shape = replace(line, line_cap=cap, line_width_mm=4)
+            surface = cairo.ImageSurface(cairo.FORMAT_A8, 1200, 1200)
+            cr = cairo.Context(surface)
+            cr.scale(10, 10)
+            design.canvas.draw_shape(cr, shape, None, 10)
+            surface.flush()
+            drawn = sum(bytes(surface.get_data())) / 255 / 100
+            pixels, _, _, scale = sticker_print.stamp_line(shape)
+            printed = sum(k * n for k, n in enumerate(pixels.getchannel('A').histogram())) / 255 / scale ** 2
+            self.assertAlmostEqual(drawn, printed, delta=0.02 * printed)
 
     def test_pointer_point_edit_moves_a_handle_and_inserts_one_undoable_node(self):
         from cutline import path_edit
@@ -6759,7 +7077,7 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertEqual(design.dock_top.keys, ['properties', 'layers', 'send'])
         self.assertEqual(design.dock_tabs.keys,
                          ['page', 'grid', 'transform', 'replicate', 'modify', 'offset', 'warp', 'rhinestone',
-                          'trace', 'nesting'])
+                          'emboss', 'trace', 'nesting'])
         for key in design.dock_tabs.keys:
             self.assertEqual(design.dock_tabs.get_tab_label(design.panel_tabs[key]).get_tooltip_text(),
                              design.dock_tabs.titles[key])

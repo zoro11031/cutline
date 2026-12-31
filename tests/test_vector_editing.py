@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from cutline import design_text, editor_model as model, job
+from cutline import design_text, editor_model as model, job, path_edit
 
 
 def compound_project():
@@ -24,8 +24,10 @@ class TestVectorEditing(unittest.TestCase):
         self.assertFalse(model.hit(shape, (60, 56), 0))
         hole = next(i for i, path in enumerate(shape.paths()) if all(50 <= x <= 70 for x, _ in path.points))
         point = shape.paths()[hole].points[0]
-        self.assertEqual(model.nearest_vertex(shape, point), (0, (hole, 0)))
-        edited = model.move_vertex(shape, (hole, 0), (point[0], point[1] + 2))
+        nodes = path_edit.nodes(shape)
+        distance, _, index, _ = path_edit.nearest_node(nodes, point)
+        self.assertEqual((distance, index), (0, nodes.starts[hole]))
+        edited = path_edit.to_shape(path_edit.move_point(nodes, index, (point[0], point[1] + 2)), shape)
         self.assertNotEqual(edited.paths()[hole], shape.paths()[hole])
         changed = replace(original, shapes=model.transform_selection((edited,), (0,), "horizontal"))
         history = model.History(original)

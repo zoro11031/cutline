@@ -176,17 +176,29 @@ entered amounts.
   cuts.
 - **Line**: color, style and width. The dashed styles (1, 2.5 and 5 mm dashes,
   3 mm with 1 mm gaps, and dash dot) cut as separate dashes, which makes a
-  perforated line. Width affects printing only.
+  perforated line. **Corners** (Corner or Rounded) and **Ends** (Flat, Square
+  or Rounded, for open lines and dashes) set how the line looks. **Print line**
+  prints it at its width on the Print & Cut sheet, in the line color or black.
+  A hairline becomes 0.35 mm wide when you turn on Print line. Width, corners
+  and ends never change the cut.
 - **Fill**: a solid color, a gradient from the fill color to an end color at
   an angle, or a pattern tiled from an image. Fills print on the Print & Cut
   sheet and are never cut.
 - **Sketch fill**: lines or dots inside a closed shape, cut or drawn with the
-  object's action, layer and tool holder. For **Lines** and **Crosshatch**, set
-  the line spacing and line angle. For **Stipple**, set the dots per cm² and
-  the dot size; each dot is a small circle. Clear **Include outline** to send
+  object's action, layer and tool holder. **Lines**, **Crosshatch**,
+  **Dashes**, **Waves** and **Zigzag** have a line spacing and a line angle.
+  **Concentric** repeats the outline inward and **Spiral** joins those turns
+  into as few lines as it can; both have a line spacing. **Stipple** (scattered),
+  **Staggered dots** and **Dot grid** have a number of dots per cm² and a dot
+  size; each dot is a small circle. Clear **Include outline** to send
   only the fill. A blade cuts the fill, so choose a pen in Send to draw it. To
   cut the outline and draw the fill, use **Detach Lines** and give each object
   its own tool.
+- **Sketch edge**: hand-drawn strokes or dots in place of the outline, cut or
+  drawn with the object's action, layer and tool holder. **Hand drawn** goes
+  along the outline 1 to 10 times and wanders up to the distance you set.
+  **Dots** are evenly spaced, and **Stipple** dots are scattered along the
+  outline; both have a dot spacing and a dot size. Open lines take an edge too.
 - **Shadow**: an offset copy in one color, printed under the object. A shadow
   is never cut.
 
@@ -224,7 +236,8 @@ Layers take effect in Send when **Send By** is set to **Layer**.
 Choose the **Type** tool and click the page, or choose **Object → Add or Edit
 Text…**. The **Text Style** section of Properties sets the font, bold, italic
 and underline, size in points (72 pt is about 25 mm), justification, character and
-line spacing, and a box width at which lines wrap.
+line spacing, and a box width at which lines wrap. The green handle to the right
+of a selected text drags the box width. Set **Box width** to 0 to stop wrapping.
 
 **Path → Text to Path** sets selected text along a selected line or shape.
 **Offset** lifts the text above the line or drops it below, and **Start** sets
@@ -245,7 +258,9 @@ it crosses, so they cut as one outline.
 - **Weld**, **Subtract**, **Subtract All**, **Intersect**, **Divide** and
   **Crop** for combining shapes.
 - **Make Compound Path** and **Release Compound Path**. A compound path is
-  one object made of several outlines, such as a letter with a hole.
+  one object made of several outlines, such as a letter with a hole. Point
+  Edit works on all of its outlines at once. Each one stays closed, so
+  **Break Path** needs Release Compound Path first.
 - **Offset…**: an outline a set distance outside a shape (positive) or inside
   it (negative), with sharp or rounded corners. The result is drawn dashed
   before it is applied.
@@ -266,6 +281,30 @@ it crosses, so they cut as one outline.
   second size, select the original shape again and choose a fill: new holes
   keep the spacing from the ones already there. **Release Compound Path**
   separates the holes. A kerf in the design widens them by its width.
+  - **Add to Pattern** adds the chosen stone and hole to a pattern of up to 12
+    stones, such as one SS16 and two SS6. Add Stones repeats the pattern along
+    each row and makes one object for each size, grouped. **Clear Pattern** goes
+    back to one stone.
+  - **New Stone…** saves a stone of your own with its name, diameter and hole.
+    It is listed after the standard sizes in every design. **Delete Stone**
+    deletes it, and holes already in a design stay.
+  - **Place Single Stones** adds one stone where you click the page, and removes
+    a stone you click. A click too close to another stone adds nothing. Escape,
+    another tool or another panel stops it.
+- **Emboss…**: adds lines for an embossing tool, which presses the sheet into
+  a soft embossing mat. **Fill** is None (the outline alone), Lines,
+  Crosshatch, Concentric (the outline repeated inward) or Spiral.
+  **Score the edge first** scores the outline with the blade in Tool Holder 1,
+  then presses inside it with the tool in Tool Holder 2. Choose the
+  **Embossing tip** in the holder, 1 or 3 mm wide, and how many **Edge lines**
+  to press. A scored shape is grouped with its lines; otherwise the shape's
+  Action becomes None, so only the lines are pressed. In Send, set a light
+  score for Tool Holder 1, or the blade cuts through, and give the embossing
+  tool's holder a preset without a blade, such as **Pen, no blade**. Cutline
+  has no tested force for an embossing tool, so try it on scrap. **Mirror when
+  sent** flips the whole design left to right in Send: load the sheet face
+  down, and the design is raised on its front. A mirrored design cannot use
+  registration marks.
 - **Simplify** (Ctrl+J): removes points that do not change the shape much.
 - **Convert to Path**: turns a rectangle, ellipse or text into an editable
   path.
@@ -304,6 +343,16 @@ column, a full page and so on), in a grid, in a direction, or along a path.
 border shape, with padding between shapes. **Rotations** sets which turns Nest
 may use: none, 180°, 90° or 45°. Groups and text stay together. The packed
 positions are drawn dashed before **Nest** is applied.
+
+With **Interlock shapes** on, shapes are packed by their outlines instead of
+the boxes around them, so small shapes can sit in the gaps and holes of larger
+ones. A hole is used only when it is cut out: a compound shape or letter with a
+solid Cut line.
+
+Unselected shapes that will be cut or scored stay in place, and nothing is
+nested over them. Shapes that do not fit are moved beside the page, and a
+message says how many. If nothing fits, nothing moves. To nest without moving
+the design, use [**Nest Job…**](#layout) in Send.
 
 ### Page Setup
 
@@ -375,6 +424,7 @@ cutting off in a line color of their own, which the export names: in Studio's
 Send, choose **Line**, turn that color on and pick a scoring action. Placed
 images are saved too; one with a cut outline is saved as it prints, trimmed to
 the outline and its bleed. Text as text, shadows, pattern and gradient fills,
+line corners and ends, Print line,
 layers and the four-mark pattern are not written; the export
 lists what it left out.
 
@@ -476,6 +526,24 @@ Layout**) and an opened cut file. **Edit in Design** opens the current cut in
 Design. **File → Open…** in Send opens designs in Design, cut files in Send,
 and PDFs and print ZIPs as the printed sheet.
 
+**Nest Job…** packs the objects of the job onto the sheet and leaves the design
+as drawn. It is under **What to cut** once a cut file or a design is in Send,
+and in the **File** menu.
+
+- **Rotations** sets the angles objects may be turned by.
+- **Padding** is the space between objects, and **Edge margin** the space to
+  the edge of the sheet.
+- **Interlock shapes** fits small shapes into the gaps and holes of larger ones.
+
+![Nest Job packing a design onto a Letter sheet](../screenshots/nest-job.png)
+
+Groups stay together, and so do objects that touch or are drawn inside one
+another. The layout can be applied only when every object fits. A nested job is
+cut without registration marks, so **Scan for printed marks** is turned off
+until the layout is removed. **Matrix Copy…** then repeats the nested layout.
+**Remove Layout** goes back to the design's own positions, and so does opening
+another file or sending a design again.
+
 **Matrix Copy…** cuts the whole job several times on one sheet. It is under
 **What to cut** once a cut file or a design is in Send, and in the **File**
 menu.
@@ -488,14 +556,25 @@ menu.
 - **Fill page** cuts as many copies as fit on the sheet, starting at its top
   left. **Edge margin** is how far they stay from the edge of the sheet. The
   number of copies changes with the sheet size.
+- **Use more sheets** cuts **Total copies** on as many sheets as they need, each
+  laid out the same way. The list above the preview shows each sheet. The last
+  one holds what is left.
 
 ![Matrix Copy filling a Letter sheet](../screenshots/matrix-copy.png)
 
 Copies are cut without registration marks, so **Scan for printed marks** is
-turned off when they are applied, and back on when they are removed. A Print &
-Cut file cannot be copied. **Remove Copies** goes back to one, and so does
-opening another file or sending a design again. **Edit in Design** opens the
-original, not the copies.
+turned off when they are applied, and back on when they are removed. Marks stay
+on for one column and one row on several sheets, which cuts the same printed
+page once per sheet. A Print & Cut file cannot be copied. **Remove Copies** goes
+back to one, and so does opening another file or sending a design again. **Edit
+in Design** opens the original, not the copies.
+
+With more than one sheet, **Sheet to cut** under **What to cut** shows and
+chooses the sheet. Every sheet is checked as a job of its own. When the cutter
+reports that a sheet is finished, Cutline moves to the next one and asks for it.
+Nothing is sent until you load it and choose **Sheet Is Loaded, Cut**. After
+**Cancel**, a canceled cut, or an error, load the sheet and choose **Send to
+Cutter** to go on from the sheet shown.
 
 To repeat only part of a design, select it in Design and choose **Object →
 Replicate…**. To split a design that is larger than a sheet, choose **File →
@@ -787,7 +866,8 @@ Common `cut` options:
   `--skip N` to leave card N uncut.
 - Copies of a `--from` file: `--copies COLUMNSxROWS` or `--copies fill`, with
   `--copy-gap MM` (or one distance for columns and one for rows) and
-  `--copy-margin MM`. Copies need `--no-registration`.
+  `--copy-margin MM`. Copies need `--no-registration`. `--copy-total N` uses as
+  many sheets as N copies need. Each run cuts one, chosen with `--copy-sheet K`.
 - Marks: `--pattern three|four`, `--mark-inset MM` or `--mark-insets LEFT TOP
   RIGHT BOTTOM`, `--mark-length`, `--mark-thickness`,
   `--manual-registration`, `--no-registration` (blank sheets only),

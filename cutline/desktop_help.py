@@ -152,11 +152,28 @@ DESIGN_HELP = {
     "rotate_objects": "Rotate objects with the page when orientation changes: "
                       "clockwise into landscape, counterclockwise into portrait.",
     "sketch_fill": "Fill closed shapes with lines or dots, cut or drawn with the object's action, layer and tool.",
+    "sketch_edge": "Replace the outline with hand-drawn strokes or dots, cut or drawn with the object's action, layer "
+                   "and tool.",
+    "line_corner": "Sets how corners of the line look and print. The cut does not change.",
+    "line_cap": "Sets how open ends of the line look and print. The cut does not change.",
+    "print_line": "Prints the line at its width on the Print & Cut sheet. A hairline becomes 0.35 mm wide.",
     "sketch_outline": "Cut or draw the outline as well as the fill inside it.",
     "stone_hole": "The diameter cut for each stone. Follows the stone size until changed. "
                   "Make it larger if stones do not drop in.",
     "stone_spacing": "The least material left between two holes.",
+    "stone_new": "Saves a stone of your own, with its hole, to choose in any design.",
+    "stone_delete": "Deletes a stone you saved. Standard sizes cannot be deleted.",
+    "stone_pattern": "Adds the stone and hole above to a pattern that repeats along each row.",
+    "stone_single": "Click the page to add one stone, or a stone to remove it. Escape stops.",
     "stone_add": "Adds the holes and sets the selected shapes to None, so only the holes cut.",
+    "emboss_score": "Score the outline with the blade in Tool Holder 1, then press just inside it with the "
+                    "embossing tool in Tool Holder 2.",
+    "emboss_tip": "Match the tool in the holder. The wide tip presses farther from the scored edge.",
+    "emboss_passes": "How many lines to press inside the scored edge, each farther in than the last.",
+    "emboss_add": "Adds the lines. Unless the edge is scored, the selected shapes are set to None, so only the "
+                  "lines are pressed.",
+    "emboss_mirror": "Flip the whole design left to right in Send, to press the back of a sheet loaded face "
+                     "down. The design is then raised on the front. Off presses it into the front.",
 }
 
 # The Tool Path view of the sheet preview: the same words in both frontends.
@@ -309,12 +326,24 @@ GLOSSARY_TITLE = "Glossary"
 # a group's children are (term, text) pairs. Terms use the names the controls show.
 GLOSSARY = (
     ("Send", (
+        ("Nest Job", (
+            ("Rotations", "Sets the angles objects may be turned by to fit them. None keeps the grain of the "
+                          "material."),
+            ("Padding", "Sets the space left between objects."),
+            ("Edge margin", "Sets how far the objects stay from the edge of the sheet."),
+            ("Interlock shapes", "Fits small shapes into the gaps and holes of larger ones. Off keeps the "
+                                 "boxes around objects apart."),
+        )),
         ("Matrix Copy", (
             ("Columns and Rows", "Set how many copies of the whole job are cut across and down."),
             ("Horizontal spacing and Vertical spacing", "Set the gaps between copies, measured between the "
                                                         "outermost cut lines."),
             ("Fill page", "Cuts as many copies as fit on the sheet, starting at its top left."),
             ("Edge margin", "Sets how far the copies stay from the edge of the sheet when Fill page is on."),
+            ("Use more sheets", "Cuts the total number of copies on as many sheets as they need. Cutline asks for "
+                                "each sheet before cutting it."),
+            ("Total copies", "Sets how many copies are cut on all sheets together."),
+            ("Sheet to cut", "Chooses which of those sheets is shown and cut next."),
         )),
         ("Card Layout", (
             ("Media and Cards", (
@@ -588,7 +617,10 @@ GLOSSARY = (
             ("Line", (
                 ("Line color", "Sets the color of the object's outline. Send can group cuts by line color."),
                 ("Style", "Sets a solid or dashed outline. Dashed styles cut as separate dashes."),
-                ("Width", "Sets how thick the outline prints. Hairline is the thinnest line."),
+                ("Width", "Sets how thick the outline is on screen and when it prints. A hairline does not print."),
+                ("Corners", DESIGN_HELP["line_corner"]),
+                ("Ends", DESIGN_HELP["line_cap"]),
+                ("Print line", DESIGN_HELP["print_line"]),
             )),
             ("Fill", (
                 ("Fill color", "Sets the color inside the object. Fills print on the Print & Cut sheet."),
@@ -603,13 +635,26 @@ GLOSSARY = (
                                 "letter. The fill uses the object's action, layer and tool holder. A blade cuts "
                                 "them, so choose a pen in Send to draw them. To cut the outline and draw the "
                                 "lines, use Detach Lines and give each object its own tool."),
-                ("Pattern", "Sets lines in one direction, Crosshatch for lines in two, or Stipple for "
-                            "scattered dots."),
-                ("Line spacing", "Sets the distance between the lines."),
+                ("Pattern", "Lines, Dashes, Waves and Zigzag run in one direction, and Crosshatch in two. "
+                            "Concentric repeats the outline inward, and Spiral joins those turns into as few "
+                            "lines as it can. Stipple scatters dots. Staggered dots and Dot grid line them up."),
+                ("Line spacing", "Sets the distance between the lines. Dashes and waves grow with it."),
                 ("Line angle", "Sets the direction of the lines, in degrees."),
-                ("Dots per cm²", "Sets how many stipple dots fill each square centimeter."),
-                ("Dot size", "Sets the width of a stipple dot. Each dot is drawn or cut as a small circle."),
+                ("Dots per cm²", "Sets how many dots fill each square centimeter."),
+                ("Dot size", "Sets the width of a dot. Each dot is drawn or cut as a small circle."),
                 ("Include outline", DESIGN_HELP["sketch_outline"]),
+            )),
+            ("Sketch edge", (
+                ("Sketch edge", "Sends hand-drawn strokes or dots in place of the outline. The edge uses the object's "
+                                "action, layer and tool holder. A sketched outline does not cut a shape out cleanly, "
+                                "so choose a pen in Send to draw it."),
+                ("Edge pattern", "Hand drawn goes along the outline with strokes that wander a little. Dots are "
+                                 "evenly spaced on the outline. Stipple dots are scattered along it."),
+                ("Strokes", "Sets how many times the outline is drawn."),
+                ("Wander", "Sets how far a stroke may leave the outline."),
+                ("Dot spacing", "Sets the distance between dots along the outline. A dot that would touch another "
+                                "in a sharp corner is left out."),
+                ("Dot size", "Sets the width of a dot. Each dot is drawn or cut as a small circle."),
             )),
             ("Shadow", (
                 ("Shadow", "Adds a copy of the object in one color, offset and printed under it. A shadow is "
@@ -630,7 +675,8 @@ GLOSSARY = (
                 ("Size", "Sets the text height in points. 72 pt is about 25 mm."),
                 ("Character spacing", "Sets the space between letters, as a percentage of the normal spacing."),
                 ("Line spacing", "Sets the space between lines, as a percentage of the normal spacing."),
-                ("Box width", "Wraps the text onto a new line at this width. No wrap keeps each line as typed."),
+                ("Box width", "Wraps the text onto a new line at this width. The green handle beside a selected "
+                              "text drags it. 0 keeps each line as typed."),
             )),
             ("Text to Path", (
                 ("Text to Path", "Sets the text along a line or shape. Select the text and the line, then "
@@ -690,7 +736,7 @@ GLOSSARY = (
                 ("Shear", "Slants the selection by the Horizontal and Vertical angles."),
             )),
         )),
-        ("Replicate, Offset, Warp, Rhinestones and Nesting", (
+        ("Replicate, Offset, Warp, Rhinestones, Emboss and Nesting", (
             ("Replicate", (
                 ("Method", "Sets how copies are placed: from a preset, in a grid, in a direction, or along a "
                            "path."),
@@ -725,14 +771,46 @@ GLOSSARY = (
                 ("Place", "Sets where the stones go. Edge follows the outline, with a stone on each sharp "
                           "corner. Linear Fill makes straight rows inside the shape. Radial Fill makes rows "
                           "that follow the outline inward."),
-                ("Stone size", "The SS size on the packet, with the widest stone usually sold as that size."),
+                ("Stone size", "The SS size on the packet, with the widest stone usually sold as that size. "
+                               "Your own stones are listed after the standard sizes."),
                 ("Hole", "Sets the diameter of the holes, a little wider than the stone. Stones vary by brand, so "
                          "cut a few holes and try the stones first. A kerf in the design widens the holes by "
                          "its width."),
+                ("New Stone…", "Saves a stone of your own, with its name, diameter and hole, to use in any design. "
+                               "Saving under the same name changes the stone."),
+                ("Delete Stone", "Deletes the chosen stone if it is one of your own. Holes already in a design "
+                                 "stay."),
+                ("Add to Pattern", "Adds the chosen stone and hole to the end of a pattern. Add Stones repeats the "
+                                   "pattern along each row and makes one object for each size. Clear Pattern goes "
+                                   "back to one stone."),
                 ("Spacing", "Sets the least material left between two holes. Edge and Radial Fill spread the "
                             "stones evenly, so the space can be wider."),
                 ("Add Stones", "Adds the holes and sets the Action of the selected shapes to None, so only the "
                                "holes are cut."),
+                ("Place Single Stones", "Click the page to add one stone of the chosen size, or click a stone to "
+                                        "remove it. Escape stops. Single stones of one size share an object."),
+            )),
+            ("Emboss", (
+                ("Emboss", "Adds lines for an embossing tool, which presses the sheet into a soft embossing mat. "
+                           "In Send, give the tool's holder a preset without a blade, such as Pen, no blade, "
+                           "and test the force on scrap."),
+                ("Fill", "Sets what is pressed inside the outline. None presses the outline alone. Lines and "
+                         "Crosshatch are straight lines. Concentric repeats the outline inward. Spiral works "
+                         "inward without lifting the tool where the shape allows."),
+                ("Spacing", "Sets the distance between the lines of the fill."),
+                ("Angle", "Turns the lines of a Lines or Crosshatch fill."),
+                ("Score the edge first", "Scores the outline with the blade in Tool Holder 1, then presses inside "
+                                         "it with the tool in Tool Holder 2. This raises the paper more. Set a "
+                                         "light score for Tool Holder 1 in Send, or the blade cuts through."),
+                ("Embossing tip", "Match the tool in the holder. The fine tip is 1 mm wide and presses close to the "
+                                  "scored edge. The wide tip is 3 mm wide and presses farther in, for a softer "
+                                  "edge."),
+                ("Edge lines", "Sets how many lines are pressed inside the scored edge, each half a tip farther in."),
+                ("Tool holder", "Sets which holder has the embossing tool."),
+                ("Add Emboss Lines", "Adds the lines. A scored shape is grouped with its lines. Otherwise the Action "
+                                     "of the selected shapes becomes None, so only the lines are pressed."),
+                ("Mirror when sent", "Flips the whole design left to right in Send. Load the sheet face down, and the "
+                                     "design is raised on its front. It cannot be used with registration marks."),
             )),
             ("Nesting", (
                 ("Nest in", "Sets where Nest packs the selection. Cut area uses the area the cutter can reach. "
@@ -740,6 +818,8 @@ GLOSSARY = (
                 ("Rotations", "Sets the angles Nest may turn shapes by to fit them. None keeps them as they "
                               "are."),
                 ("Padding", "Sets the space Nest leaves between shapes."),
+                ("Interlock shapes", "Fits small shapes into the gaps and holes of larger ones. Off keeps the "
+                                     "boxes around shapes apart."),
             )),
         )),
         ("Drawing Tools", (

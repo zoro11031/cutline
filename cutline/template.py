@@ -67,6 +67,8 @@ class CutPath:
     # as a score line.
     shape: int | None = dataclasses.field(default=None, compare=False)
     kerf: bool = dataclasses.field(default=True, compare=False)
+    # The Design group the object is in, which Nest Job keeps together.
+    group: int | None = dataclasses.field(default=None, compare=False)
 
     @property
     def stroke(self) -> str:

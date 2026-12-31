@@ -200,15 +200,29 @@ def capture_all():
         _save(app, dialog, "tile-design.png")
         dialog.close()
 
-        # 10. Matrix Copy: a gift tag repeated across a Letter sheet.
+        # 10. Matrix Copy: gift tags spread over several Letter sheets.
         from cutline import matrix_copy
         from cutline.qt_matrix_copy import MatrixCopyDialog
         tag = editor_model.Project(215.9, 279.4, (
             editor_model.Shape("Rounded rectangle", 10, 10, 45, 70, radius=6),
             editor_model.Shape("Ellipse", 29.5, 16, 6, 6))).artwork(editor_model.ALL_ACTIONS)
-        dialog = MatrixCopyDialog(tag, (215.9, 279.4), win, options=matrix_copy.Options(fill=True))
+        dialog = MatrixCopyDialog(tag, (215.9, 279.4), win, options=matrix_copy.Options(fill=True, total=40))
         dialog.show()
         _save(app, dialog, "matrix-copy.png")
+        dialog.close()
+
+        # 11. Nest Job: a scattered design packed onto a Letter sheet.
+        from cutline.qt_nest_job import NestJobDialog
+        frame = ((0, 0), (1, 0), (1, 1), (0, 1)), ((.12, .12), (.88, .12), (.88, .88), (.12, .88))
+        corner = (0, 0), (.25, 0), (.25, .75), (1, .75), (1, 1), (0, 1)
+        parts = [editor_model.Shape("Compound", 0, 0, 120, 100, contours=frame),
+                 *(editor_model.Shape("Path", 200 + 100 * i, 0, 60, 60, points=corner) for i in range(4)),
+                 *(editor_model.Shape("Ellipse", 60 * i, 150, 26, 26) for i in range(9)),
+                 *(editor_model.Shape("Rounded rectangle", 60 * i, 200, 34, 20, radius=4) for i in range(8))]
+        dialog = NestJobDialog(editor_model.Project(900, 900, tuple(parts)).artwork(editor_model.ALL_ACTIONS),
+                               (215.9, 279.4), win)
+        dialog.show()
+        _save(app, dialog, "nest-job.png")
         dialog.close()
 
 

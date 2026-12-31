@@ -289,7 +289,7 @@ class TestQtFrontend(unittest.TestCase):
         window.resize(1200, 760)
         window.show()
         self.app.processEvents()
-        for key in ("offset", "warp", "rhinestone", "replicate", "nesting", "page"):
+        for key in ("offset", "warp", "rhinestone", "emboss", "replicate", "nesting", "page"):
             with self.subTest(key=key):
                 design.dock.open(key)
                 self.app.processEvents()
@@ -4723,6 +4723,49 @@ worker, = set(threading.enumerate()) - before
         self.assertIsNone(window.matrix_copy, "another file is not copied unasked")
         self.assertTrue(window.controls["registration"].isChecked())
 
+    def test_nest_job_packs_the_job_and_gives_it_back(self):
+        from cutline import nest_job
+
+        window, marks = self.window, self.window.controls["registration"]
+        self.assertIsNone(window.open_nest_job())
+        project = editor_model.Project(900, 900, tuple(
+            editor_model.Shape("Rectangle", 200 * i, 150 * i, 30, 40) for i in range(5)))
+        artwork = project.artwork("Cut")
+        window.use_artwork(artwork, "part.svg", kind=qt_gui.sources.CUT_FILE)
+        window.select("sheet", "Letter")
+        self.assertTrue(marks.isChecked())
+        self.assertTrue(window.nest_job_action.isEnabled())
+        self.assertIn(window.nest_job_action, window.design.file_menu.actions())
+        dialog = window.open_nest_job()
+        dialog.show()
+        self.assertTrue(dialog.marks_note.isVisible())
+        self.assertFalse(dialog.remove_button.isVisible())
+        dialog.margin.setValue(100)
+        self.assertFalse(dialog.apply_button.isEnabled(), "five do not fit in 16 mm")
+        dialog.margin.setValue(6)
+        dialog.apply_button.click()
+        self.assertEqual(window.job.blocked, [])
+        self.assertLess(max(y for p in window.job.paths for _, y in p.points), 100)
+        self.assertIs(window.artwork, artwork, "Edit in Design still opens the original")
+        self.assertFalse(marks.isChecked())
+        marks.setChecked(True)
+        self.assertIn(nest_job.REGISTRATION_ERROR, window.job.blocked)
+        marks.setChecked(False)
+
+        dialog = window.open_matrix_copy()
+        dialog.columns.setValue(1)
+        dialog.apply_button.click()
+        self.assertEqual(len(window.job.paths), 10)
+        window.open_matrix_copy().remove_button.click()
+        self.assertEqual(len(window.job.paths), 5)
+        window.open_nest_job().remove_button.click()
+        self.assertIsNone(window.job_nest)
+        self.assertTrue(marks.isChecked(), "the scan it turned off is back on")
+        window.open_nest_job().apply_button.click()
+        window.use_artwork(artwork, "next.svg", kind=qt_gui.sources.CUT_FILE)
+        self.assertIsNone(window.job_nest, "another file is not nested unasked")
+        self.assertTrue(marks.isChecked())
+
     def test_a_package_without_marks_stays_without_them_after_matrix_copy(self):
         from cutline import twomf
 
@@ -4738,6 +4781,82 @@ worker, = set(threading.enumerate()) - before
             window.load_artwork(package)
         self.assertFalse(window.controls["registration"].isChecked(), "nothing is printed to scan for")
         self.assertFalse(window.job.registration)
+
+    def test_copies_on_several_sheets_wait_for_each_one_to_be_loaded(self):
+        from contextlib import nullcontext
+        from cutline import matrix_copy
+
+        window = self.window
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 20, 20, 30, 40),))
+        window.use_artwork(project.artwork("Cut"), "part.svg", kind=qt_gui.sources.CUT_FILE)
+        dialog = window.open_matrix_copy()
+        dialog.show()
+        self.assertFalse(dialog.show_sheet.isVisible())
+        dialog.several.setChecked(True)
+        dialog.total.setValue(10)   # 2 x 2 on a sheet
+        self.assertEqual(dialog.show_sheet.count(), 3)
+        first = dialog.preview.grab().toImage()
+        dialog.show_sheet.setCurrentIndex(2)
+        self.assertNotEqual(dialog.preview.grab().toImage(), first)
+        dialog.apply_button.click()
+        self.assertEqual((window.copy_sheet.count(), window.copy_sheet.currentIndex()), (3, 0), "starts at the first")
+        self.assertEqual(len(window.job.paths), 4)
+        window.copy_sheet.setCurrentIndex(2)
+        self.assertEqual(len(window.job.paths), 2)
+        window.copy_sheet.setCurrentIndex(0)
+
+        window.detected.setCurrentIndex(1)
+        sent, asked, answers, errors = [], [], [], []
+
+        def confirm(title, _prompt, **options):
+            asked.append((title, options["confirm_label"], len(sent)))
+            return answers.pop(0)
+
+        def cut(_link, steps, **_options):
+            if errors:
+                raise errors.pop()
+            sent.append(steps)
+
+        def run_now(work, done):
+            try:
+                value = work()
+            except Exception as error:      # noqa: BLE001
+                done(None, error)
+            else:
+                done(value, None)
+
+        with mock.patch.object(window, "confirm", side_effect=confirm), \
+             mock.patch.object(window.tasks, "run", side_effect=run_now), \
+             mock.patch.object(window, "open_link", return_value=nullcontext(None)), \
+             mock.patch.object(transport, "run_when_ready", side_effect=cut):
+            answers[:] = [True, False]
+            window.confirm_send()
+            self.app.processEvents()
+            self.assertEqual(asked, [("Cut sheet 1 of 3?", "Cut", 0),
+                                     ("Cut sheet 2 of 3?", "Sheet Is Loaded, Cut", 1)])
+            self.assertEqual(len(sent), 1, "sheet 2 was declined, so nothing more was sent")
+            self.assertEqual(window.job.copies.sheet, 2)
+
+            answers[:], errors[:] = [True], [transport.CutCanceled("Cut canceled.")]
+            window.confirm_send()
+            self.app.processEvents()
+            self.assertEqual((len(sent), window.job.copies.sheet), (1, 2), "a canceled sheet is still to be cut")
+
+            answers[:] = [True, True]
+            window.confirm_send()
+            self.app.processEvents()
+            self.assertEqual(asked[-1], ("Cut sheet 3 of 3?", "Sheet Is Loaded, Cut", 2))
+            self.assertEqual((len(sent), answers), (3, []))
+            self.assertEqual(window.job.copies.sheet, 1, "ready for another run, and nothing asked for it")
+            asked.clear()
+
+            window.set_matrix_copy(matrix_copy.Options(2, 2))
+            window.rebuild()
+            self.assertFalse(window.copy_sheet_form.isRowVisible(window.copy_sheet))
+            answers[:] = [True]
+            window.confirm_send()
+            self.app.processEvents()
+            self.assertEqual(len(asked), 1, "a single sheet asks once")
 
     def test_every_send_palette_command_runs(self):
         window = self.window
@@ -6077,8 +6196,46 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertEqual(design.project.shapes[0].sketch, ("stipple", 10, 0.8, True), "dots that overlap are refused")
         self.assertEqual(design.stipple_size.value(), 0.8)
         self.assertIn("too large", design.notice_label.text())
+        design.sketch_pattern.setCurrentIndex(design.sketch_pattern.findData("spiral"))
+        self.assertEqual(design.project.shapes[0].sketch, ("spiral", 2, 0, True))
+        self.assertTrue(design.sketch_form.isRowVisible(design.sketch_spacing))
+        self.assertFalse(design.sketch_form.isRowVisible(design.sketch_angle), "a spiral has no angle")
+        design.sketch_pattern.setCurrentIndex(design.sketch_pattern.findData("waves"))
+        design.sketch_angle.setValue(30)
+        self.assertEqual(design.project.shapes[0].sketch, ("waves", 2, 30, True))
         design.sketch_pattern.setCurrentIndex(design.sketch_pattern.findData("lines"))
-        self.assertEqual(design.project.shapes[0].sketch, (2.0, 45, False, True))
+        self.assertEqual(design.project.shapes[0].sketch, (2.0, 30, False, True))
+
+    def test_a_sketch_edge_is_set_drawn_and_kept_apart(self):
+        design = self.editor(editor_model.Project(279.4, 215.9, (
+            editor_model.Shape("Rectangle", 10, 10, 40, 40), editor_model.Shape("Line", 100, 10, 40, 20))))
+        design.select((0,))
+        self.assertFalse(design.edge_form.isRowVisible(design.edge_pattern), "settings hide while it is off")
+        design.edge_check.setChecked(True)
+        self.assertEqual(design.project.shapes[0].edge, ("sketch", 2, 0.4))
+        design.edge_strokes.setValue(3)
+        self.assertEqual(design.project.shapes[0].edge, ("sketch", 3, 0.4))
+        rows = [design.edge_form.isRowVisible(field) for field in (design.edge_strokes, design.edge_wander,
+                                                                   design.edge_spacing, design.edge_size)]
+        self.assertEqual(rows, [True, True, False, False])
+        design.sketch_check.setChecked(True)
+        self.assertFalse(design.sketch_form.isRowVisible(design.sketch_outline.parentWidget()),
+                         "the edge replaces the outline either way")
+        design.edge_pattern.setCurrentIndex(design.edge_pattern.findData("dots"))
+        self.assertEqual(design.project.shapes[0].edge, ("dots", 2, 0.8))
+        design.edge_size.setValue(5)
+        self.assertEqual(design.project.shapes[0].edge, ("dots", 2, 0.8), "dots that overlap are refused")
+        self.assertEqual(design.edge_size.value(), 0.8)
+        design.select((1,))
+        self.assertFalse(design.edge_check.isChecked())
+        design.edge_check.setChecked(True)
+        self.assertEqual(design.project.shapes[1].edge[0], "sketch", "an open line takes an edge")
+        drawn = len(design.canvas.scene().items())
+        with mock.patch.object(editor_model, "sketch_lines", return_value=()):
+            design.canvas.redraw()      # as while an edge is too dense
+        self.assertEqual(len(design.canvas.scene().items()), drawn, "the outline is drawn in its place")
+        design.edge_check.setChecked(False)
+        self.assertEqual(design.project.shapes[1].edge, ())
 
     def test_a_sketch_fill_with_too_many_lines_is_not_applied(self):
         from cutline import sketch
@@ -6263,7 +6420,7 @@ class TestQtDesignEditor(unittest.TestCase):
         self.app.processEvents()
         dock = design.dock
         self.assertEqual(list(dock.panels), ["line", "text", "effects", "align", "page", "grid", "transform",
-                                             "replicate", "modify", "offset", "warp", "rhinestone", "trace", "nesting"])
+                                             "replicate", "modify", "offset", "warp", "rhinestone", "emboss", "trace", "nesting"])
         # Nothing selected: Properties says so; the first panel tab, Page Setup, is on view below.
         self.assertEqual(dock.shown(), ["page"])
         self.assertTrue(dock.empty.isVisibleTo(design))
@@ -6353,12 +6510,12 @@ class TestQtDesignEditor(unittest.TestCase):
         # Properties | Layers on top; every former window is a tab in the strip below, in order.
         self.assertEqual(dock.top.keys, ["properties", "layers"])
         self.assertEqual(dock.bottom.keys, ["page", "grid", "transform", "replicate", "modify", "offset",
-                                            "warp", "rhinestone", "trace", "nesting"])
+                                            "warp", "rhinestone", "emboss", "trace", "nesting"])
         for key in dock.bottom.keys:
             self.assertEqual(dock.bottom.bar.tabToolTip(dock.bottom.keys.index(key)), dock._titles[key])
         actions = self.design_menu_actions(design)
         for label, key in {**menu_inventory.PANEL_COMMANDS["qt"], "Warp": "warp",
-                           "Rhinestones": "rhinestone"}.items():
+                           "Rhinestones": "rhinestone", "Emboss": "emboss"}.items():
             with self.subTest(command=label):
                 dock.open("page" if key != "page" else "grid")
                 dock.top.select("layers")
@@ -7050,6 +7207,57 @@ class TestQtDesignEditor(unittest.TestCase):
         QTest.mouseDClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=canvas.mapFromScene(QPointF(200, 180)))
         self.assertEqual(design.tool.currentData(), "Select")
 
+    def test_a_hole_takes_new_points_and_curves_without_releasing_the_compound_path(self):
+        shape = editor_model.compound_shape((((40, 40), (100, 40), (100, 100), (40, 100)),
+                                             ((55, 55), (85, 55), (85, 85), (55, 85))))
+        design = self.editor(editor_model.Project(279.4, 215.9, (shape,)))
+        design.resize(900, 640)
+        design.show()
+        design.tool.setCurrentText("Point Edit")
+        design.select((0,))
+        self.app.processEvents()
+        canvas = design.canvas
+        self.click(canvas, (70, 55.3))
+        self.assertEqual([len(ring) for ring in design.project.shapes[0].contours], [4, 5])
+        self.assertEqual(canvas.node_point, 5)
+        design.point_buttons["Smooth"].click()
+        self.drag(canvas, (70, 55), (70, 47))
+        curved, = design.project.shapes
+        self.assertEqual((curved.kind, len(curved.contours)), ("Compound", 2))
+        self.assertLess(min(y for _, y in curved.paths()[1].points), 48)
+        self.assertFalse(canvas.grab().isNull())   # the points and handles paint
+        design.point_buttons["Break Path"].click()
+        self.assertEqual(design.project.shapes, (curved,))
+        self.assertIn("Release Compound Path", design.status.text())
+        QTest.keyClick(canvas, Qt.Key.Key_Delete)
+        self.assertEqual([len(ring) for ring in design.project.shapes[0].contours], [4, 4])
+        self.assertEqual(canvas.node_point, 4)
+        for _ in range(3):
+            design.undo()
+        self.assertEqual([len(ring) for ring in design.project.shapes[0].contours], [4, 5])
+
+    def test_line_corners_ends_and_print_line_follow_the_selection(self):
+        shapes = (editor_model.Shape("Line", 40, 60, 60, 0), editor_model.Shape("Rectangle", 40, 90, 60, 40, line_width_mm=2))
+        design = self.editor(editor_model.Project(279.4, 215.9, shapes))
+        design.show()
+        design.select((0,))
+        self.assertFalse(design.print_line.isChecked())
+        design.line_cap.setCurrentIndex(design.line_cap.findData("round"))
+        design.line_corner.setCurrentIndex(design.line_corner.findData("round"))
+        design.print_line.click()
+        line = design.project.shapes[0]
+        self.assertEqual((line.line_cap, line.line_corner, line.print_line, line.line_width_mm),
+                         ("round", "round", True, editor_model.PRINTED_LINE_MM))
+        self.assertEqual(design.project.shapes[1], shapes[1])
+        self.assertAlmostEqual(design.line_width.value(), editor_model.PRINTED_LINE_MM)
+        self.assertTrue(design.review_button.isVisibleTo(design), "a printed line makes a Print & Cut design")
+        design.select((0, 1))
+        self.assertEqual((design.line_cap.currentIndex(), design.print_line.isChecked()), (-1, False))
+        design.select((1,))
+        design.transfer_properties(0)
+        self.assertEqual(editor_model.line_look(design.project.shapes[1]), editor_model.line_look(line))
+        self.assertFalse(design.canvas.grab().isNull())
+
     def test_drawing_tools_and_their_modifier_keys(self):
         design = self.editor()
         design.resize(900, 640)
@@ -7132,8 +7340,37 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertAlmostEqual(stretched.x, 40, places=9, msg="only one axis stretches")
         self.assertAlmostEqual(stretched.height, 40, places=9, msg="only one axis stretches")
         design.undo()
+        self.assertEqual(self.color_at(canvas, canvas.radius_handle()), "#e0313f", "drawn where it is grabbed")
         self.drag(canvas, canvas.radius_handle(), (52, 40))
         self.assertAlmostEqual(design.project.shapes[0].radius, 12, delta=0.6)
+
+    @staticmethod
+    def color_at(canvas, point):
+        return canvas.viewport().grab().toImage().pixelColor(canvas.mapFromScene(QPointF(*point))).name()
+
+    def test_the_text_box_handle_sets_where_lines_wrap(self):
+        from cutline import design_text, text_box
+
+        if "DejaVu Sans" not in design_text.installed_families():
+            self.skipTest("test font DejaVu Sans is not installed")
+        text = design_text.shape(editor_model.TextSpec("one two three", "DejaVu Sans", 10), 60, 60)
+        design = self.editor(editor_model.Project(279.4, 215.9, (text,)))
+        design.resize(900, 640)
+        design.show()
+        self.app.processEvents()
+        design.select((0,))
+        x, y = design.canvas.wrap_handle().point
+        self.assertEqual(self.color_at(design.canvas, (x, y)), text_box.COLOR, "drawn where it is grabbed")
+        self.drag(design.canvas, (x, y), (x - 40, y))
+        wrapped = design.project.shapes[0]
+        self.assertAlmostEqual(wrapped.text.wrap_mm, text.width - 40, delta=2)
+        self.assertGreater(wrapped.height, text.height * 1.5)
+        self.assertEqual(design.wrap_width.value(), wrapped.text.wrap_mm)
+        design.undo()
+        self.assertEqual(design.project.shapes[0], text)
+        design.commit_shapes((replace(text, locked=True),), (0,))
+        self.drag(design.canvas, (x, y), (x - 40, y))
+        self.assertEqual(design.project.shapes[0].text, text.text)
 
     def test_color_swatches_offer_studio_colors_clear_and_canvas_sampling(self):
         shapes = (editor_model.Shape("Rectangle", 20, 20, 40, 40),
@@ -7252,6 +7489,107 @@ class TestQtDesignEditor(unittest.TestCase):
         self.assertIn(f"{len(shown[1].contours)} SS16", design.stone_summary.text())
         design.undo()
         self.assertEqual(design.project.shapes, shapes)
+
+    def test_single_stones_are_placed_and_removed_by_clicking(self):
+        shapes = (editor_model.Shape("Rectangle", 30, 40, 60, 40),)
+        design = self.editor(editor_model.Project(279.4, 215.9, shapes))
+        design.resize(1200, 800)
+        design.show()
+        design.dock.open("rhinestone")
+        design.select((0,))
+        design.stone_single.click()
+        self.assertFalse(design.stone_button.isEnabled())
+        self.assertEqual(design.preview(), ())
+
+        def click(point):
+            at = design.canvas.mapFromScene(QPointF(*point))
+            QTest.mouseClick(design.canvas.viewport(), Qt.MouseButton.LeftButton, pos=at)
+
+        click((60, 60))
+        click((100, 60))
+        self.assertEqual(design.selection(), (0,), "the shape under a stone is not picked up or dropped")
+        self.assertEqual(design.project.shapes[0], shapes[0])
+        self.assertEqual(len(design.project.shapes[1].contours), 2)
+        click((103, 60))
+        self.assertIn("Too close", design.status.text())
+        self.assertEqual(len(design.project.shapes[1].contours), 2)
+        click((100, 60))
+        self.assertEqual(len(design.project.shapes[1].contours), 1)
+        design.undo()
+        at = design.canvas.mapFromScene(QPointF(150, 100))
+        before = design.project.shapes
+        QTest.mouseClick(design.canvas.viewport(), Qt.MouseButton.LeftButton, pos=at)
+        QTest.mouseDClick(design.canvas.viewport(), Qt.MouseButton.LeftButton, pos=at)
+        self.assertNotEqual(design.project.shapes, before)
+        QTest.keyClick(design.canvas, Qt.Key.Key_Escape)
+        self.assertFalse(design.stone_single.isChecked())
+        self.assertTrue(design.stone_button.isEnabled())
+        design.stone_single.click()
+        design.dock.open("offset")
+        self.assertFalse(design.stone_single.isChecked(), "another panel stops it")
+        design.dock.open("rhinestone")
+        design.stone_single.click()
+        design.tool.setCurrentText("Rectangle")
+        self.assertFalse(design.stone_single.isChecked(), "another tool stops it")
+
+    def test_own_stones_and_patterns_in_the_rhinestones_panel(self):
+        from cutline import rhinestone
+
+        shapes = (editor_model.Shape("Rectangle", 30, 40, 60, 40),)
+        design = self.editor(editor_model.Project(279.4, 215.9, shapes))
+        design.dock.open("rhinestone")
+        design.select((0,))
+        self.assertFalse(design.stone_delete.isEnabled(), "standard sizes stay")
+        design.stone_new.click()
+        dialog = design.stone_dialog
+        self.assertFalse(dialog.save.isEnabled())
+        dialog.name.setText("Pearl")
+        dialog.stone.setValue(4)
+        self.assertEqual(dialog.hole.value(), 4.5)
+        dialog.save.click()
+        self.assertEqual(rhinestone.saved_stones(), {"Pearl": (4.0, 4.5)})
+        self.assertEqual((design.stone_size.currentData(), design.stone_hole.value()), ("Pearl", 4.5))
+        design.stone_pattern_add.click()
+        design.stone_size.setCurrentIndex(design.stone_size.findData("SS6"))
+        design.stone_pattern_add.click()
+        self.assertIn("Pearl, SS6", design.stone_pattern_label.text())
+        shown = design.preview()
+        design.stone_button.click()
+        self.assertEqual(design.project.shapes, shown)
+        self.assertEqual([shape.name for shape in shown[1:]], ["Pearl rhinestones", "SS6 rhinestones"])
+        design.stone_pattern_clear.click()
+        self.assertEqual(design.stone_pattern, ())
+        design.stone_size.setCurrentIndex(design.stone_size.findData("Pearl"))
+        design.stone_delete.click()
+        self.assertEqual(rhinestone.saved_stones(), {})
+        self.assertEqual((design.stone_size.currentData(), design.stone_hole.value()), ("SS10", 3.3))
+        self.assertEqual(design.project.shapes, shown)
+
+    def test_emboss_applies_what_it_previewed_and_mirroring_is_undoable(self):
+        shapes = (editor_model.Shape("Rectangle", 30, 40, 60, 40),)
+        design = self.editor(editor_model.Project(279.4, 215.9, shapes))
+        design.select(())
+        design.dock.open("emboss")
+        self.assertFalse(design.emboss_button.isEnabled())
+        design.select((0,))
+        self.assertTrue(design.preview())
+        design.emboss_score.setChecked(True)
+        design.emboss_passes.setValue(2)
+        design.emboss_pattern.setCurrentIndex(design.emboss_pattern.findData("spiral"))
+        self.assertFalse(design.emboss_form.isRowVisible(design.emboss_angle))
+        self.assertTrue(design.emboss_form.isRowVisible(design.emboss_passes))
+        shown = design.preview()
+        self.assertEqual(design.project.shapes, shapes, "a preview never enters the design")
+        design.emboss_button.click()
+        self.assertEqual(design.project.shapes, shown)
+        self.assertEqual([shape.holder for shape in shown], [1, 2, 2])
+        design.undo()
+        self.assertEqual(design.project.shapes, shapes)
+        design.emboss_mirror.setChecked(True)
+        self.assertTrue(design.project.mirrored)
+        design.undo()
+        self.assertFalse(design.project.mirrored)
+        self.assertFalse(design.emboss_mirror.isChecked())
 
     def test_modify_offset_and_nesting_panels(self):
         shapes = (editor_model.Shape("Rectangle", 0, 0, 40, 40), editor_model.Shape("Rectangle", 20, 20, 40, 40))

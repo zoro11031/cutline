@@ -18,7 +18,7 @@ verified commands (such as path ordering, weed paths, test cuts, action
 filtering, and end position) count as working; options whose protocol
 commands are not yet confirmed on hardware stay partial.
 
-**Parity: 80.5%** (64 ✅, 33 🟡, 3 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
+**Parity: 83.0%** (68 ✅, 30 🟡, 2 ❌ across 100 features; 3 ➖ not counted; ✅ counts 1, 🟡 counts ½).
 
 ## Design walkthrough
 
@@ -68,7 +68,7 @@ either frontend is partial.
 | Silhouette Studio | Cutline | |
 |---|---|---|
 | Select, move, scale and rotate | Both move, scale from a corner, stretch from a side, rotate, and drag a rounded rectangle's red radius point, all from the Select tool's handles | ✅ |
-| Point editing | Both support keyboard and pointer node edits, Bézier handles, node commands, and joining open ends. Compound paths' vertices drag in place; inserting, deleting, or curving their points needs Release Compound Path first | 🟡 |
+| Point editing | Both support keyboard and pointer node edits, Bézier handles, node commands, and joining open ends, on single and compound paths. Break Path needs Release Compound Path first, since a compound path's outlines stay closed | ✅ |
 | Line | Both draw lines with Shift 45° angle constraints | ✅ |
 | Rectangle and rounded rectangle | Both draw rectangles and rounded rectangles with Shift and Alt modifiers | ✅ |
 | Ellipse | Both draw ellipses with Shift circle and Alt center modifiers | ✅ |
@@ -85,7 +85,7 @@ either frontend is partial.
 | Undo, redo, cut, copy, paste, paste in front, duplicate | Both | ✅ |
 | Select All and Select Same | Both, Select Same by line or fill color | ✅ |
 | Basic shapes library (hearts, stars, arrows…) | Object → Basic Shapes in both places a triangle, right triangle, diamond, pentagon, hexagon, octagon, star, heart, arrow, double arrow, or cross as an editable path; Add Shape places the drawing tools' shapes | ✅ |
-| Line styles and perforated cuts (dashed/dotted, caps, print lines) | Both have Studio's five dashed styles (1, 2.5 and 5 mm dashes, 3 mm with 1 mm gaps, and dash dot), drawn and cut as separate dashes with Studio's lengths (perforations cut on a Cameo 4, 2026-12-10); no corner or cap styles or Print Lines toggle | 🟡 |
+| Line styles and perforated cuts (dashed/dotted, caps, print lines) | Both have Studio's five dashed styles (1, 2.5 and 5 mm dashes, 3 mm with 1 mm gaps, and dash dot), drawn and cut as separate dashes with Studio's lengths (perforations cut on a Cameo 4, 2026-12-10); Corner and Rounded corners; Flat, Square and Rounded ends; Print line puts the line on the Print & Cut sheet at its width and color. A line always prints in front of its fill; Studio can also put it behind | ✅ |
 
 ## Design: panels
 
@@ -101,20 +101,20 @@ either frontend is partial.
 | Compound paths | Make and release compound paths | ✅ |
 | Offset and internal offset | Both have Apply Offset and Internal Offset with Corner or Round joins; open lines in a mixed selection are skipped; both draw the offset dashed before it is applied | ✅ |
 | Trace: threshold, high pass, outer edge, detach | Both have Effect → Trace…: threshold, high pass, smoothing, a dragged trace area, the yellow preview, Trace, Trace Outer Edge, Trace and Detach, and Trace and Bleed | ✅ |
-| Nesting (Designer / Business) | Both nest to the cut area or a selected border with padding and None, 180° (Studio's Maintain Grain), 90°, or 45° rotations; groups and texts stay whole (Maintain Groups, Whole Words); both draw the nested positions dashed before Nest is applied; no non-destructive Media Layout preview or Interlock Shapes | 🟡 |
-| Text Style: fonts, size, bold, italic, underline, spacing, justification | Both set font, size, bold, italic, underline, alignment, character and line spacing, and box width (Qt in the Text section of Properties, GTK in Properties and the text dialog); an underline is joined to the letters it crosses and follows Text to Path; font, size, bold, italic and underline can differ within one text; no draggable wrap box | 🟡 |
+| Nesting (Designer / Business) | Both nest to the cut area or a selected border with padding and None, 180° (Studio's Maintain Grain), 90°, or 45° rotations; groups and texts stay whole (Maintain Groups, Whole Words); Interlock Shapes fits small shapes into the gaps and holes of larger ones; unselected shapes that will be cut are kept clear of, and what does not fit goes beside the page; both draw the nested positions dashed before Nest is applied, and Nest Job in Send nests only the job and leaves the design as drawn. How tightly shapes pack was not compared with Studio | ✅ |
+| Text Style: fonts, size, bold, italic, underline, spacing, justification | Both set font, size, bold, italic, underline, alignment, character and line spacing, and box width (Qt in the Text section of Properties, GTK in Properties and the text dialog); an underline is joined to the letters it crosses and follows Text to Path; font, size, bold, italic and underline can differ within one text; a handle beside the selected text drags the box width where lines wrap | ✅ |
 | Text on a path | Both have Text to Path (offset and start) and Release Path; Qt also adjusts offset and start live in Text Style | ✅ |
-| Text warp | Both warp the selected text and shapes together with Path → Warp…: Arc, Arch, Dome, Bowl, Bulge, Wave, Rise, or Taper by an amount from -100 to 100%, drawn dashed before it is applied; warped text becomes a path and cannot be retyped; no draggable warp grid or cone warp for tumblers | 🟡 |
+| Text warp | Both warp the selected text and shapes together with Effect → Warp…: Arc, Arch, Dome, Bowl, Bulge, Wave, Rise, or Taper by an amount from -100 to 100%, drawn dashed before it is applied; warped text becomes a path and cannot be retyped; no draggable warp grid or cone warp for tumblers | 🟡 |
 | Line and fill color | Cut and Fill in Properties; fills print on the Print & Cut sheet with placed images, in stacking order | ✅ |
 | Pattern and gradient fills | Cut and Fill in both: a linear gradient from the fill color to an end color at an angle, or a pattern tiled from an image at a chosen width; shown on the canvas and printed on the Print & Cut sheet | ✅ |
 | Shadow: offset, color, transparency (Designer edition) | Cut and Fill in both: X and Y offset, color, and opacity; shown under filled shapes and images and printed on the Print & Cut sheet; never cut | ✅ |
 | Grid and snap | Both have square and isometric grids with divisions and color, rulers, crosshairs, guides dragged from the rulers (and back to remove), grid snapping, and smart snapping | ✅ |
 | Layers | Objects supports custom names, locking, visibility, collapsible groups, drag reordering, and context menus. Both Designs' Layers panels nest objects in their layers as Illustrator's does: every object is in a layer (Layer 1 from the start), objects drag between layers and layers drag to reorder, a double-click opens Layer Options, and deleting a layer deletes its objects. Properties has a Layer picker, and a hidden or locked layer takes no new, moved or dropped objects. No sublayers. | 🟡 |
 | Image effects (brightness, color) | The Image section of Properties in both: brightness, contrast, saturation, and hue on a placed image, kept as settings (the original is untouched), shown on the canvas and printed; tracing reads the original | ✅ |
-| Sketch fills and edges | Sketch fill in Cut and Fill in both: parallel or crosshatched lines at a chosen spacing and angle, with or without the outline, shown on the canvas and sent with the object's action, layer, and tool holder; Detach Lines gives the lines and the outline an object each. Checked by decoding the stream, not yet drawn on a cutter; no sketch edges or other line patterns | 🟡 |
-| Rhinestones (single, multi-pattern, custom library, counts) | Path → Rhinestones… in both: stones from SS6 to SS48 along an edge, in straight rows, or in rows that follow the outline, with an adjustable hole and spacing, drawn dashed before they are added; a second size fills around the first, and the panel counts the stones of each size. Checked by decoding the stream, not yet cut; no single-click placement, repeating patterns of sizes, or custom stone library | 🟡 |
-| Stipple (edge, fill patterns, Stipple Trace, Stipple Tool) | Stipple in Cut and Fill's Sketch fill in both: scattered dots at a chosen density and size, with or without the outline, sent as small circles with the object's action, layer, and tool holder. Checked by decoding the stream, not yet drawn on a cutter; one pattern, and no stipple edge, Stipple Trace, or Stipple Tool | 🟡 |
-| Emboss, Score & Emboss, and Print & Emboss | — | ❌ |
+| Sketch fills and edges | Sketch fill in Cut and Fill in both: lines, crosshatch, dashes, waves, or zigzag at a chosen spacing and angle, or concentric outlines or a spiral, with or without the outline, shown on the canvas and sent with the object's action, layer, and tool holder; Sketch edge replaces the outline with 1 to 10 hand-drawn strokes; Detach Lines gives the lines and the outline or edge an object each. Checked by decoding the stream, not yet drawn on a cutter | 🟡 |
+| Rhinestones (single, multi-pattern, custom library, counts) | Effect → Rhinestones… in both: stones from SS6 to SS48 along an edge, in straight rows, or in rows that follow the outline, with an adjustable hole and spacing, drawn dashed before they are added; a repeating pattern of up to 12 stones, single stones placed or removed by clicking, and a saved library of your own stones; a second size fills around the first, and the panel counts the stones of each size. Checked by decoding the stream, not yet cut | 🟡 |
+| Stipple (edge, fill patterns, Stipple Trace, Stipple Tool) | Stipple in Cut and Fill's Sketch fill in both: scattered, staggered, or grid dots at a chosen density and size, with or without the outline, sent as small circles with the object's action, layer, and tool holder. Sketch edge has even or scattered dots along the outline. Checked by decoding the stream, not yet drawn on a cutter; no Stipple Trace or Stipple Tool | 🟡 |
+| Emboss, Score & Emboss, and Print & Emboss | Effect → Emboss… in both: the outline alone or filled with lines, crosshatch, concentric outlines, or a spiral at a chosen spacing; the edge can be scored first with the blade in holder 1, then pressed from 1 to 10 times inside it with a 1 or 3 mm tip in holder 2; Mirror when sent flips the design to emboss from the back. Checked by decoding the stream, not yet pressed on a cutter; no Print & Emboss, because how Studio scans marks on a sheet that is turned over is not known, and no material settings for an embossing tool | 🟡 |
 | Specialty tools (Power Engraver, Heat Pen, Leather Punch / Knife) | — | ❌ |
 
 ## Files
@@ -170,7 +170,7 @@ either frontend is partial.
 | Test cut | Corner Test Cut, Test-Cut Matrix, Dial In a Material | ✅ |
 | Pause and cancel | Pause Cut and Cancel Cut, tested on a Cameo 4 | ✅ |
 | Feed and end position | After cutting (feed the sheet out by a distance, or return to start) in More Cut Options | ✅ |
-| Sketch pen and pen styles | The pen as a tool; sketch fills in Design; no pen styles | 🟡 |
+| Sketch pen and pen styles | The pen as a tool; sketch fills and edges in Design; no pen styles | 🟡 |
 
 ## The cutter
 
@@ -184,7 +184,7 @@ either frontend is partial.
 | Cut over Bluetooth | Tested on a Cameo 4 | ✅ |
 | Firmware updates | Out of scope: the update protocol is undocumented and a bad write could brick the cutter; use Studio | ➖ |
 | Several cutters at once and machine naming (Business edition) | One at a time; no custom machine names | ❌ |
-| Media Layout View and Matrix Copy (Business edition) | Matrix Copy in Send repeats the whole job in columns and rows with horizontal and vertical spacing, or fills the page inside an edge margin, with a preview and without registration marks, as in Studio; the design keeps one original. Copies stay on one sheet; there is no split across mats and no separate Media Layout view; not yet tried on a cutter | 🟡 |
+| Media Layout View and Matrix Copy (Business edition) | Matrix Copy in Send repeats the whole job in columns and rows with horizontal and vertical spacing, or fills the page inside an edge margin, with a preview and without registration marks, as in Studio; the design keeps one original. Nest Job in Send previews the job packed onto the sheet, without changing the design. A total number of copies spreads across as many mats as it needs, with a preview of each and a prompt to load the next before anything is sent. No Media Layout view beside the design; not yet tried on a cutter | 🟡 |
 | Tiling a large design (Business edition) | File → Tile Design splits a design across sheets with overlap, a preview, and registration marks or plain cut files; not yet tried on a cutter | 🟡 |
 | Other cutters (Portrait, Curio) | Portrait 1–4 and every Cameo are known; a Cameo 4 and a Cameo 3 have cut registered Print & Cut sheets over USB (the Cameo 3 by a user report, 2026-12-10); no Portrait tried yet; no Curio | 🟡 |
 | Windows and macOS | Linux; a Windows installer for Windows 10 version 1903 or later (unsigned); no macOS package | 🟡 |

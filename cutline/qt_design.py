@@ -21,15 +21,17 @@ from . import (appearance, canvas_hud, config, design_text, design_tools, editor
                perforation, pixscan, presets, regmarks,
                transforms,
                sources, sticker_assets,
-               sticker_print, sticker_trace, text_runs, twomf)
+               sticker_print, sticker_trace, text_box, text_runs, twomf)
 from .desktop_help import CONTROL_HELP, DESIGN_HELP, LAYER_HELP
 from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAWING_TOOLS, NOTICE_LINES, OBJECT_ICONS, PREVIEW_COLOR,
                            UNSENT_OUTLINE_COLOR, IMAGE_EFFECTS, TRANSFORM_FIELDS, TRANSFORM_ICONS, TURN_RIGHT, WORKSPACE_KEYS, WORKSPACE_TOOLS, contextual_hint,
                            grid_lines, guide_at, place_guide, radius_at, radius_handle, rotation_handle, ruler_scale,
                            scale_from_corner, segment_measurement, status_line, stretch_factor)
-from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper,
+from .qt_canvas import (SheetView, ZoomControls, draw_contours, draw_feed_arrow, draw_guides, draw_marks, draw_paper, shape_pen,
                         draw_path, pen, rect)
+from . import qt_emboss
 from . import open_designs, qt_regmarks, qt_rhinestone, qt_stencilcraft, sketch, stipple
+from . import sketch_edge
 from . import warp
 from .open_designs import Document, OpenDesigns, document_field
 from .qt_controls import (ColorSwatch, DesignIconButton, DockPanel, Inspector, NoticeText, OriginGrid, Section, StatusLine, Tasks,
@@ -634,6 +636,10 @@ class Canvas(SheetView):
         """Studio's red control point on a selected rounded rectangle."""
         return radius_handle(self.design.project.shapes, self.design.selection())
 
+    def wrap_handle(self):
+        """The handle that sets where a selected text's lines wrap."""
+        return text_box.wrap_handle(self.design.project.shapes, self.design.selection(), self.transform().m11())
+
     def drawForeground(self, painter, area):
         super().drawForeground(painter, area)
         self.paint_guides(painter)
@@ -661,6 +667,15 @@ class Canvas(SheetView):
                     painter.setPen(pen("#be1e2d", 1.2 / scale))
                     painter.setBrush(QColor("#e0313f"))
                     painter.drawEllipse(QPointF(*radius), 3.2 / scale, 3.2 / scale)
+                wrap = self.wrap_handle()
+                if wrap:
+                    if wrap.frame:
+                        painter.setPen(pen(text_box.COLOR, 1.2 / scale, dashed=True))
+                        painter.setBrush(Qt.BrushStyle.NoBrush)
+                        painter.drawPolygon(QPolygonF([QPointF(*corner) for corner in wrap.frame]))
+                    painter.setPen(pen("#ffffff", 1.2 / scale))
+                    painter.setBrush(QColor(text_box.COLOR))
+                    painter.drawEllipse(QPointF(*wrap.point), 5 / scale, 5 / scale)
                 painter.restore()
         self.paint_hud(painter)
 
@@ -704,6 +719,10 @@ class Canvas(SheetView):
             shape = self.draft[self.active[0]]
             text = canvas_hud.format_radius(shape.radius, unit)
             fallback = QPointF(shape.x + shape.radius, shape.y)
+        elif self.edit == "wrap" and self.active:
+            shape = self.draft[self.active[0]]
+            text = canvas_hud.format_box_width(shape.text.wrap_mm, unit)
+            fallback = QPointF(shape.x + shape.width, shape.y)
         elif self.edit == "draw" and len(self.draft) > len(base):
             box = model.bounds((self.draft[-1],))
             text = canvas_hud.format_size(box.w, box.h, unit)
@@ -896,12 +915,14 @@ class Canvas(SheetView):
             painter.drawLine(center - delta, center + delta)
         painter.setBrush(QColor("white"))
         painter.drawEllipse(grip, 10 / scale, 10 / scale)
+        painter.save()
         painter.translate(grip)
         painter.scale(0.75 / scale, 0.75 / scale)
         painter.translate(-12, -12)
         painter.setPen(pen(outline, 1.8))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(self.rotation_icon)
+        painter.restore()
 
     def edited_nodes(self):
         """(index, nodes) of the shape in Point Edit, or None."""
@@ -930,10 +951,8 @@ class Canvas(SheetView):
             painter.setPen(pen("#d0202e", 2.4 / scale))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawPath(outline)
-        count = len(nodes.points)
-        near = set() if chosen is None else {chosen, (chosen - 1) % count, (chosen + 1) % count}
         accent = accent_color(self.palette()).name()
-        for i in near:
+        for i in path_edit.adjacent_points(nodes, chosen):
             if not nodes.handles or not nodes.handles[i]:
                 continue
             p = nodes.points[i]
@@ -1125,10 +1144,11 @@ class Canvas(SheetView):
                                                          x, y))
             selected = index in selection and not (point_edit and path_edit.editable(shape))
             color = (colors[index] if selected
+                     else sticker_print.line_color(shape) if sticker_print.prints_line(shape)
                      else shape.stroke or {1: "#b2323a", 2: "#244b9a"}.get(shape.holder, "#313945"))
             fill = fill_brush(shape) if shape.closed and (shape.fill or shape.pattern) else Qt.BrushStyle.NoBrush
-            line = pen(color, shape.line_width_mm, dashed=shape.action == "Score")
-            if shape.sketch:
+            line = shape_pen(shape, color, dashed=shape.action == "Score" and not sticker_print.prints_line(shape))
+            if shape.sketch or shape.edge:
                 try:
                     sketched = model.sketch_lines(shape, wait=self.edit is None)
                 except ValueError:      # too dense: Send says so
@@ -1137,6 +1157,8 @@ class Canvas(SheetView):
                     draw_contours(scene, shape.paths(), QPen(Qt.PenStyle.NoPen), fill)
                     fill = Qt.BrushStyle.NoBrush
                 draw_contours(scene, sketched or (), line)
+                if shape.edge and sketched and not model.outline_cut(shape):
+                    continue        # the edge stands in for it, selected or not
                 if not model.outline_cut(shape) and not selected:
                     draw_contours(scene, shape.paths(), pen(UNSENT_OUTLINE_COLOR, dashed=True))
                     continue
@@ -1144,18 +1166,11 @@ class Canvas(SheetView):
                 # Draw the dashes that are cut, not a screen dash pattern.
                 if fill != Qt.BrushStyle.NoBrush:
                     draw_contours(scene, shape.paths(), QPen(Qt.PenStyle.NoPen), fill)
-                draw_contours(scene, model.drawn_paths(shape), pen(color, shape.line_width_mm))
+                draw_contours(scene, model.drawn_paths(shape), shape_pen(shape, color))
             else:
                 draw_contours(scene, shape.paths(), line, fill)
         for shape in editor.preview():
-            draw_contours(scene, shape.paths(), pen(PREVIEW_COLOR, self.px(1.5), dashed=True))
-        if point_edit and len(selection) == 1:
-            shape = project.shapes[selection[0]]
-            if shape.kind in model.POINT_EDIT_KINDS and not path_edit.editable(shape) and model.shown(project, shape):
-                dot = min(2.5, self.px(4))
-                for path in shape.paths():
-                    for x, y in path.points:
-                        scene.addEllipse(x - dot / 2, y - dot / 2, dot, dot, pen("#2264aa"), QBrush(Qt.GlobalColor.white))
+            draw_contours(scene, model.preview_paths(shape), pen(PREVIEW_COLOR, self.px(1.5), dashed=True))
         if self.polygon:
             tool = editor.tool.currentData()
             preview = (self.preview_nodes() if tool == "Curve" else
@@ -1217,7 +1232,7 @@ class Canvas(SheetView):
             item = scene.addPixmap(pixmap)
             item.setTransform(QTransform((rx - x) / pixmap.width(), (ry - y) / pixmap.width(),
                                          (bx - x) / pixmap.height(), (by - y) / pixmap.height(), x + dx, y + dy))
-        elif sticker_print.prints(shape):
+        elif sticker_print.prints_fill(shape):
             outline = QPainterPath()
             outline.setFillRule(Qt.FillRule.OddEvenFill)
             for path in shape.paths():
@@ -1263,8 +1278,7 @@ class Canvas(SheetView):
         index = self.shape_at(position)
         if index is not None:
             self.last_selected = index
-        if index is not None and (group or shapes[index].kind in model.POINT_EDIT_KINDS
-                                  or path_edit.editable(shapes[index])):
+        if index is not None and (group or path_edit.editable(shapes[index])):
             members = set(model.group_members(shapes, index)) if group else {index}
             selected = set(self.design.selection())
             if shift:
@@ -1314,6 +1328,9 @@ class Canvas(SheetView):
         if (editor.rulers.isChecked() and event.button() == Qt.MouseButton.LeftButton
                 and event.position().x() <= self.RULER_BAND and event.position().y() <= self.RULER_BAND):
             editor.set_unit("in" if editor.unit == "mm" else "mm")
+            event.accept()
+            return
+        if qt_rhinestone.pressed(editor, event):
             event.accept()
             return
         if event.button() == Qt.MouseButton.LeftButton and self.begin_guide(event.position()):
@@ -1403,12 +1420,15 @@ class Canvas(SheetView):
         point = (self.start.x(), self.start.y())
         handle = None if shift else self.rotation_handle()
         radius = None if shift else self.radius_handle()
+        wrap = None if shift else self.wrap_handle()
         scale_anchor = handle.opposite_corner(point) if handle else None
         side = handle.side_at(point) if handle else None
         if self.rotation_center and math.dist(self.rotation_center, point) <= self.px(7):
             self.edit = "center"
         elif radius and math.dist(radius, point) <= self.px(6):
             self.edit = "radius"
+        elif wrap and math.dist(wrap.point, point) <= self.px(8):
+            self.edit = "wrap"
         elif handle and handle.hit(point):
             self.edit, self.rotation = "rotate", handle
         elif scale_anchor is not None:
@@ -1420,12 +1440,12 @@ class Canvas(SheetView):
         else:
             self.edit = "move"
         self.active = self.design.selection()
-        if self.edit in ("rotate", "scale", "stretch", "radius", "move") and model.has_locked(
+        if self.edit in ("rotate", "scale", "stretch", "radius", "wrap", "move") and model.has_locked(
                 self.design.project.shapes, self.active, self.design.project.layers):
             self.edit = self.rotation = self.scale_anchor = None
             self.design.message(model.LOCKED_MESSAGE, level="warning")
             return
-        if self.edit in ("rotate", "scale", "stretch", "radius", "center"):
+        if self.edit in ("rotate", "scale", "stretch", "radius", "wrap", "center"):
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
 
     def begin_node_edit(self):
@@ -1461,15 +1481,6 @@ class Canvas(SheetView):
                 self.edit = "node"
                 self.active = (index,)
                 return
-        selected = editor.selection()
-        if len(selected) == 1 and not found:
-            shape = editor.project.shapes[selected[0]]
-            if shape.kind in model.POINT_EDIT_KINDS and model.shown(editor.project, shape):
-                distance, vertex = model.nearest_vertex(shape, position)
-                if distance <= self.px(7):
-                    self.active = (selected[0], vertex)
-                    self.edit = "point"
-                    return
         self.node_point = None
         self.select_at(self.start, group=False)
         self.start = None
@@ -1571,6 +1582,14 @@ class Canvas(SheetView):
             index = self.active[0]
             shape = base[index]
             self.draft = self.replaced(index, replace(shape, radius=radius_at(shape, (point.x(), point.y()))), base)
+        elif self.edit == "wrap":
+            index = self.active[0]
+            try:
+                wrapped = text_box.dragged(base[index], (self.start.x(), self.start.y()), (point.x(), point.y()))
+            except ValueError:
+                self.draft = None
+            else:
+                self.draft = self.replaced(index, wrapped, base)
         elif self.edit == "move" and self.active:
             anchor = base[self.active[0]]
             x, y = self.point(QPointF(anchor.x + delta.x(), anchor.y + delta.y()))
@@ -1612,14 +1631,6 @@ class Canvas(SheetView):
                 self.draft = self.replaced(index, path_edit.to_shape(moved, base[index]), base)
             except ValueError:
                 self.draft = None
-        elif self.edit == "point":
-            index, vertex = self.active
-            try:
-                shape = model.move_vertex(base[index], vertex, self.point(point))
-            except ValueError:
-                self.draft = None
-            else:
-                self.draft = self.replaced(index, shape, base)
         elif self.edit == "draw":
             try:
                 shape = self.shape_between(self.point(self.start), self.point(point), shift=snap, alt=alt)
@@ -1772,6 +1783,8 @@ class Canvas(SheetView):
         tool = editor.tool.currentData()
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mouseDoubleClickEvent(event)
+        if qt_rhinestone.pressed(editor, event, double=True):
+            return
         position = self.mapToScene(event.position().toPoint())
         if tool in CLICK_PATH_TOOLS:
             # Studio: double-clicking stops drawing, leaving the path open.
@@ -1784,7 +1797,7 @@ class Canvas(SheetView):
                 self.cancel()
                 editor.select((index,))
                 editor.begin_text(index=index)
-            elif shape is not None and (path_edit.editable(shape) or shape.kind in model.POINT_EDIT_KINDS):
+            elif shape is not None and path_edit.editable(shape):
                 self.cancel()
                 editor.select((index,))
                 editor.tool.setCurrentText("Point Edit")
@@ -1826,7 +1839,7 @@ class Canvas(SheetView):
         self.design.add_shape(shape)
 
     def cancel(self):
-        if self.edit in ("rotate", "scale", "stretch", "radius", "center"):
+        if self.edit in ("rotate", "scale", "stretch", "radius", "wrap", "center"):
             self.unsetCursor()
         self.rotation, self.angle = None, 0
         self.scale_anchor = None
@@ -1877,6 +1890,8 @@ class Canvas(SheetView):
             self.space = True
             self.setCursor(Qt.CursorShape.OpenHandCursor)
             return
+        if event.key() == Qt.Key.Key_Escape and qt_rhinestone.stop(editor):
+            return
         if event.key() == Qt.Key.Key_Escape:
             in_progress = bool(self.edit or self.polygon)
             self.cancel()
@@ -1893,7 +1908,7 @@ class Canvas(SheetView):
             else:
                 editor.select(())
             return
-        if self.edit in ("rotate", "scale", "stretch", "radius", "node"):
+        if self.edit in ("rotate", "scale", "stretch", "radius", "wrap", "node"):
             return
         if tool in CLICK_PATH_TOOLS and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.finish_polygon(closed=False)
@@ -2858,6 +2873,7 @@ class Design(QWidget):
         ("offset", "Offset", "offset_panel", None),
         ("warp", "Warp", "warp_panel", None),
         ("rhinestone", "Rhinestones", "rhinestone_panel", None),
+        ("emboss", "Emboss", "emboss_panel", None),
         ("trace", "Trace", "trace_panel", None),
         ("nesting", "Nest", "nesting_panel", None),
     )
@@ -3188,6 +3204,13 @@ class Design(QWidget):
                                       lambda: self.change_selected(line_width_mm=self.line_width.value()))
         self.line_style.setToolTip("Dashed styles cut as separate dashes.")
         self.line_width.setSpecialValueText("Hairline")
+        self.line_corner = line.choice("Corners", model.LINE_CORNERS,
+                                       changed=lambda: self.change_selected(line_corner=self.line_corner.currentData()))
+        self.line_cap = line.choice("Ends", model.LINE_CAPS,
+                                    changed=lambda: self.change_selected(line_cap=self.line_cap.currentData()))
+        self.print_line = line.check("Print line", changed=self.change_print_line)
+        for name in ("line_corner", "line_cap", "print_line"):
+            getattr(self, name).setToolTip(DESIGN_HELP[name])
         fill = panel.form("Fill")
         self.fill_form = fill
         self.fill_color = self.color_field(fill, "Fill color", "fill")
@@ -3218,6 +3241,17 @@ class Design(QWidget):
                                             self.change_sketch)
         self.sketch_outline = sketched.check("Include outline", True, changed=self.change_sketch)
         self.sketch_outline.setToolTip(DESIGN_HELP["sketch_outline"])
+        edged = panel.form()
+        self.edge_form = edged
+        self.edge_check = edged.check("Sketch edge", changed=self.change_edge)
+        self.edge_check.setToolTip(DESIGN_HELP["sketch_edge"])
+        self.edge_pattern = edged.choice("Edge pattern", sketch_edge.PATTERNS, changed=self.change_edge)
+        self.edge_strokes = edged.number("Strokes", sketch_edge.DEFAULT[1], *sketch_edge.STROKES, changed=self.change_edge)
+        self.edge_wander = edged.number("Wander (mm)", sketch_edge.DEFAULT[2], *sketch_edge.WANDER_MM, 0.1, 2, self.change_edge)
+        self.edge_spacing = edged.number("Dot spacing (mm)", sketch_edge.DOT_DEFAULT[1], *sketch_edge.SPACING_MM, 0.5, 2,
+                                         self.change_edge)
+        self.edge_size = edged.number("Dot size (mm)", sketch_edge.DOT_DEFAULT[2], *stipple.SIZE_MM, 0.1, 2,
+                                      self.change_edge)
         panel.end_section()
         shadow = panel.form()
         self.shadow_form = shadow
@@ -3232,6 +3266,15 @@ class Design(QWidget):
             lambda: self.canvas.sample_color(self.shadow_color.choose))
         shadow.addRow("Color", self.shadow_color)
         self.shadow_opacity = shadow.number("Opacity (%)", 50, 1, 100, 5, 0, self.change_shadow)
+
+    def change_print_line(self):
+        selection = self.selection()
+        if self.loading or not selection:
+            return
+        if self.refuse_locked(selection):
+            self.refresh_selection()
+            return
+        self.commit_shapes(model.set_print_line(self.project.shapes, selection, self.print_line.isChecked()), selection)
 
     def change_fill_kind(self):
         if self.loading:
@@ -3291,6 +3334,23 @@ class Design(QWidget):
                             self.sketch_outline.isChecked()) if self.sketch_check.isChecked() else ()
         try:
             shapes = model.set_sketch(self.project.shapes, selection, value)
+        except ValueError as error:
+            self.refresh_selection()
+            self.message(str(error), level="warning")
+            return
+        self.commit_shapes(shapes, selection)
+
+    def change_edge(self):
+        if self.loading:
+            return
+        selection = self.selection()
+        if not selection or self.refuse_locked(selection):
+            self.refresh_selection()
+            return
+        value = sketch_edge.make(self.edge_pattern.currentData(), self.edge_strokes.value(), self.edge_wander.value(),
+                           self.edge_spacing.value(), self.edge_size.value()) if self.edge_check.isChecked() else ()
+        try:
+            shapes = model.set_edge(self.project.shapes, selection, value)
         except ValueError as error:
             self.refresh_selection()
             self.message(str(error), level="warning")
@@ -3669,6 +3729,9 @@ class Design(QWidget):
     def rhinestone_panel(self, panel):
         qt_rhinestone.build(self, panel)
 
+    def emboss_panel(self, panel):
+        qt_emboss.build(self, panel)
+
     def warp_panel(self, panel):
         hint = styled_label(design_tools.WARP_HINT, role="caption")
         hint.setWordWrap(True)
@@ -3784,6 +3847,8 @@ class Design(QWidget):
         self.nest_area.setToolTip("Front-most selected shape is the nest area.")
         self.nest_rotations = form.choice("Rotations", transforms.NEST_ROTATIONS, 4)
         self.nest_padding = form.number("Padding (mm)", 1, 0, 50, 0.5, 2)
+        self.nest_interlock = form.check(transforms.INTERLOCK_LABEL, False, self.canvas.redraw)
+        self.nest_interlock.setToolTip(transforms.INTERLOCK_TIP)
         self.nest_button = self.dock_button("Nest", self.nest_selection)
         panel.row(self.nest_button)
         self.nest_preview = self.preview_check(panel, (self.nest_area, self.nest_rotations, self.nest_padding))
@@ -3853,9 +3918,13 @@ class Design(QWidget):
             return warp.warp_selection, (self.warp_style.currentData(), self.warp_amount.value()), {}
         if key == "rhinestone":
             return qt_rhinestone.call(self)
+        if key == "emboss":
+            return qt_emboss.call(self)
         if key == "nesting":
             return transforms.nest_selection, (self.nest_area.currentData(), self.cut_area()), {
-                "padding": self.nest_padding.value(), "rotations": self.nest_rotations.currentData()}
+                "padding": self.nest_padding.value(), "rotations": self.nest_rotations.currentData(),
+                "interlock": self.nest_interlock.isChecked(),
+                "page": (self.project.width, self.project.height), "layers": self.project.layers}
         return self.replicate_call(self.replicate_method.currentData()) if key == "replicate" else None
 
     def replicate_call(self, method):
@@ -3883,7 +3952,8 @@ class Design(QWidget):
         """What the active Offset, Warp, Replicate or Nest panel would run now, or None."""
         key = self.dock.active_tool_panel()
         check = {"offset": "offset_preview", "warp": "warp_preview", "replicate": "replicate_preview",
-                 "nesting": "nest_preview", "rhinestone": "stone_preview"}.get(key)
+                 "nesting": "nest_preview", "rhinestone": "stone_preview",
+                 "emboss": "emboss_preview"}.get(key)
         selection = tuple(self.selection())
         if not (check and getattr(self, check).isChecked() and selection):
             return None
@@ -4411,6 +4481,7 @@ class Design(QWidget):
         command(effect, "Offset…", lambda: self.dock.open("offset"))
         command(effect, "Warp…", lambda: self.dock.open("warp"))
         command(effect, "Rhinestones…", lambda: self.dock.open("rhinestone"))
+        command(effect, "Emboss…", lambda: self.dock.open("emboss"))
         effect.addSeparator()
         command(effect, "Trace…", lambda: self.dock.open("trace"))
         self.trace_action = command(effect, "Trace and Bleed…", self.trace_sticker)
@@ -5250,6 +5321,7 @@ class Design(QWidget):
                        self.preset_button, self.direction_button, self.nest_button, self.warp_button):
             widget.setEnabled(bool(indices))
         qt_rhinestone.refresh(self)
+        qt_emboss.refresh(self)
         self.path_button.setEnabled(len(indices) >= 2)
         image = bool(shape and shape.sticker)
         for widget in (*self.trace_styles.values(), self.trace_area_button, self.trace_area_clear,
@@ -5266,7 +5338,8 @@ class Design(QWidget):
             body.setVisible(image)
         if self.canvas.rotation_center and not indices:
             self.center_check.setChecked(False)
-        for widget in (self.action, self.line_color, self.line_style, self.line_width, self.fill_color):
+        for widget in (self.action, self.line_color, self.line_style, self.line_width, self.line_corner, self.line_cap,
+                       self.print_line, self.fill_color):
             widget.setEnabled(bool(indices))
 
         area = model.bounds(shapes[i] for i in indices) if len(indices) > 1 else None
@@ -5310,8 +5383,10 @@ class Design(QWidget):
         set_choices(self.object_layer, {layer.name: layer.name for layer in layers})
         self.object_layer.setCurrentIndex(self.object_layer.findData(next(iter(on))) if len(on) == 1 else -1)
         self.object_layer.setEnabled(bool(indices))
-        styles = {shapes[i].line_style for i in indices}
-        self.line_style.setCurrentIndex(self.line_style.findData(styles.pop()) if len(styles) == 1 else -1)
+        for name in ("line_style", "line_corner", "line_cap"):
+            field, values = getattr(self, name), {getattr(shapes[i], name) for i in indices}
+            field.setCurrentIndex(field.findData(values.pop()) if len(values) == 1 else -1)
+        self.print_line.setChecked(bool(indices) and all(shapes[i].print_line for i in indices))
         self.line_width.setValue(shape.line_width_mm if shape else 0)
         kind = "pattern" if shape and shape.pattern else "gradient" if shape and shape.gradient else "color"
         self.fill_kind.setCurrentIndex(self.fill_kind.findData(kind))
@@ -5328,19 +5403,27 @@ class Design(QWidget):
         self.sketch_check.setChecked(bool(sketched))
         self.sketch_check.setEnabled(any(model.sketchable(shapes[i]) for i in indices))
         kind = sketch.pattern(sketched or sketch.DEFAULT)
-        dotted = kind == stipple.KIND
-        spacing, angle = (sketch.DEFAULT if dotted or not sketched else sketched)[:2]
-        density, size = (sketched if dotted else stipple.DEFAULT)[1:3]
+        spacing, angle, density, size = sketch.settings(sketched or sketch.DEFAULT)
         self.sketch_spacing.setValue(spacing)
         self.sketch_angle.setValue(angle)
         self.stipple_density.setValue(density)
         self.stipple_size.setValue(size)
         self.sketch_pattern.setCurrentIndex(self.sketch_pattern.findData(kind))
         self.sketch_outline.setChecked(not sketched or sketched[3])
-        for widget, used in ((self.sketch_pattern, True), (self.sketch_spacing, not dotted),
-                             (self.sketch_angle, not dotted), (self.stipple_density, dotted),
-                             (self.stipple_size, dotted), (self.sketch_outline.parentWidget(), True)):
+        for widget, used in zip((self.sketch_pattern, self.sketch_outline.parentWidget(), self.sketch_spacing,
+                                 self.sketch_angle, self.stipple_density, self.stipple_size),
+                                (True, not any(shapes[i].edge for i in indices), *sketch.fields(kind))):
             self.sketch_form.setRowVisible(widget, bool(sketched) and used)
+        edge = model.selected_edge(shapes, indices)
+        self.edge_check.setChecked(bool(edge))
+        self.edge_check.setEnabled(any(model.edgeable(shapes[i]) for i in indices))
+        kind = (edge or sketch_edge.DEFAULT)[0]
+        self.edge_pattern.setCurrentIndex(self.edge_pattern.findData(kind))
+        for widget, value, used in zip((self.edge_strokes, self.edge_wander, self.edge_spacing, self.edge_size),
+                                       sketch_edge.settings(edge or sketch_edge.DEFAULT), sketch_edge.fields(kind)):
+            widget.setValue(value)
+            self.edge_form.setRowVisible(widget, bool(edge) and used)
+        self.edge_form.setRowVisible(self.edge_pattern, bool(edge))
         shadow = shape.shadow if shape else ()
         self.shadow_check.setChecked(bool(shadow))
         x, y, color, opacity = shadow or model.SHADOW_DEFAULT
@@ -5745,8 +5828,8 @@ class Design(QWidget):
             self.message("Select target shapes, then click source shape.")
             return
         shape = self.project.shapes[source]
-        self.change_selected(action=shape.action, stroke=shape.stroke, fill=shape.fill, line_style=shape.line_style, sketch=shape.sketch,
-                             line_width_mm=shape.line_width_mm, holder=shape.holder)
+        self.change_selected(action=shape.action, stroke=shape.stroke, fill=shape.fill, sketch=shape.sketch,
+                             edge=shape.edge, holder=shape.holder, **model.line_look(shape))
 
     def knife(self, start, end):
         """Studio's Knife: split every closed shape the line crosses (the
@@ -5859,6 +5942,7 @@ class Design(QWidget):
         self.canvas.setFocus()
         self.canvas.cancel()
         self.canvas.polygon.clear()
+        qt_rhinestone.stop(self)
         tool = WORKSPACE_TOOLS[self.tool.currentIndex()]
         self.change_cursor()
         self.draw_options.setVisible(tool.name in DRAWING_TOOLS and tool.name != "Type")
@@ -5889,6 +5973,7 @@ class Design(QWidget):
             PaletteCommand("Open Offset", "Panel", lambda: self.dock.open("offset"), "", "outline inset contour"),
             PaletteCommand("Open Warp", "Panel", lambda: self.dock.open("warp"), "", "arc arch bulge wave bend text"),
             PaletteCommand("Open Rhinestones", "Panel", lambda: self.dock.open("rhinestone"), "", "stones gems hotfix template"),
+            PaletteCommand("Open Emboss", "Panel", lambda: self.dock.open("emboss"), "", "deboss score press mirror"),
             PaletteCommand("Open Replicate", "Panel", lambda: self.dock.open("replicate"), "", "grid copy mirror fill"),
             PaletteCommand("Open Path Operations", "Panel", lambda: self.dock.open("modify"), "", "weld subtract boolean"),
             PaletteCommand("Open Trace", "Panel", lambda: self.dock.open("trace"), "", "image sticker vectorize"),

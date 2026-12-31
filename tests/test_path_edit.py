@@ -5,8 +5,9 @@ import math
 import pathlib
 import tempfile
 import unittest
+from dataclasses import replace
 
-from cutline import editor_model as model, path_edit
+from cutline import editor_model as model, path_edit, stencilcraft, studio3_export, transforms
 
 
 def outline(shape):
@@ -62,11 +63,6 @@ class TestNodes(unittest.TestCase):
         shape = model.Shape("Rectangle", 0, 0, 10, 10, action="Score", stroke="#ff0000", group=3, holder=2)
         path = path_edit.to_shape(path_edit.nodes(shape), shape)
         self.assertEqual((path.action, path.stroke, path.group, path.holder), ("Score", "#ff0000", 3, 2))
-
-    def test_compound_paths_are_not_edited_as_one_outline(self):
-        compound = model.compound_shape((((0, 0), (10, 0), (10, 10)), ((20, 0), (30, 0), (30, 10))))
-        with self.assertRaisesRegex(ValueError, "Release"):
-            path_edit.nodes(compound)
 
 
 class TestToolbar(unittest.TestCase):
@@ -187,6 +183,116 @@ class TestCurvesInProjects(unittest.TestCase):
         path = path_edit.to_shape(path_edit.nodes(model.Shape("Rectangle", 0, 0, 10, 10)), model.Shape("Path"))
         self.assertEqual(path.handles, ())
         self.assertEqual(model.project_version(model.Project(279.4, 215.9, (path,))), 2)
+
+
+class TestCompoundPaths(unittest.TestCase):
+    """A 40 mm square with a 10 mm square hole and a separate triangle, edited as one object."""
+
+    shape = replace(model.compound_shape((((0, 0), (40, 0), (40, 40), (0, 40)),
+                                          ((10, 10), (20, 10), (20, 20), (10, 20)),
+                                          ((60, 0), (80, 0), (80, 20)))),
+                    action="Score", stroke="#ff0000", shadow=(1, 1, "#000000", 50))
+
+    def curved(self):
+        """The hole's top side curved, by way of a new point in its middle."""
+        nodes, index = path_edit.insert_point(path_edit.nodes(self.shape), (15, 10), 1)
+        nodes = path_edit.smooth(path_edit.move_point(nodes, index, (15, 5)), index)
+        return path_edit.to_shape(nodes, self.shape), index
+
+    def test_points_go_on_the_contour_that_was_clicked(self):
+        nodes = path_edit.nodes(self.shape)
+        self.assertEqual((nodes.starts, len(nodes.points)), ((0, 4, 8), 11))
+        for click, index, starts in (((20, 0), 1, (0, 5, 9)), ((10, 15), 8, (0, 4, 9)), ((70, 10), 11, (0, 4, 8))):
+            with self.subTest(click=click):
+                added, i = path_edit.insert_point(nodes, click, 1)
+                self.assertEqual((i, added.starts), (index, starts))
+                self.assertLess(math.dist(added.points[i], click), 1e-3)
+                same_outline(self, self.shape, path_edit.to_shape(added, self.shape))
+
+    def test_a_deleted_point_leaves_the_other_contours_alone(self):
+        (edited,), chosen = path_edit.edit_point(self.shape, path_edit.nodes(self.shape), 4, "Delete Point")
+        self.assertEqual(chosen, 4, "the selection stays on the hole")
+        self.assertEqual([len(path.points) for path in edited.paths()], [4, 3, 3])
+        self.assertEqual(edited.paths()[0], self.shape.paths()[0])
+        self.assertEqual(edited.paths()[2], self.shape.paths()[2])
+        self.assertEqual((edited.kind, edited.action, edited.stroke, edited.shadow),
+                         ("Compound", "Score", "#ff0000", self.shape.shadow))
+        with self.assertRaisesRegex(ValueError, "three points"):
+            path_edit.delete_point(path_edit.nodes(edited), 4)
+
+    def test_the_last_point_of_a_contour_leads_back_to_its_first(self):
+        nodes = path_edit.nodes(self.shape)
+        self.assertEqual(nodes.curve(7)[3], (10, 10))
+        self.assertEqual(path_edit.adjacent_points(nodes, 4), (7, 4, 5))
+        curve = path_edit.make_curve(nodes, 7)
+        self.assertEqual([i for i, p in enumerate(curve.points) if curve.handle(i) != (p, p, False)], [4, 7])
+        self.assertEqual(path_edit.make_flat(curve, 7), nodes)
+
+    def test_break_path_is_refused_because_a_compound_contour_is_closed(self):
+        with self.assertRaisesRegex(ValueError, "Release Compound Path"):
+            path_edit.break_path(path_edit.nodes(self.shape), 5)
+
+    def test_a_curved_hole_is_measured_hit_and_cut_as_drawn(self):
+        shape, _ = self.curved()
+        self.assertEqual([path.closed for path in shape.paths()], [True] * 3)
+        for i in (0, 2):
+            for p, q in zip(shape.paths()[i].points, self.shape.paths()[i].points, strict=True):
+                self.assertLess(math.dist(p, q), 1e-9)
+        hole = shape.paths()[1].points
+        self.assertGreater(len(hole), 12)
+        self.assertLess(min(math.dist(p, (15, 5)) for p in hole), 1e-9)
+        self.assertFalse(model.hit(shape, (15, 7), 0), "the hole reaches up to the moved point")
+        self.assertTrue(model.hit(self.shape, (15, 7), 0))
+        box = model.bounds((shape,))
+        self.assertEqual((round(box.w, 6), round(box.h, 6)), (80, 40))
+        turned = model.rotate_selection((shape,), (0,), 90)[0]
+        same_outline(self, turned, path_edit.to_shape(path_edit.nodes(turned), turned), 1e-6)
+        self.assertEqual(model.Project(100, 100, (shape,)).artwork("Score").paths,
+                         tuple(replace(path, layer=("Score",)) for path in shape.paths()))
+
+    def test_long_contours_are_counted_before_they_are_flattened(self):
+        ring = tuple((50 + 40 * math.cos(math.tau * k / 30), 50 + 40 * math.sin(math.tau * k / 30)) for k in range(30))
+        shape = model.compound_shape((ring, tuple((x / 4 + 30, y / 4 + 30) for x, y in ring)))
+        nodes = path_edit.nodes(shape)
+        for i in range(60):
+            nodes = path_edit.smooth(nodes, i)
+        paths = path_edit.to_shape(nodes, shape).paths()
+        self.assertEqual([len(path.points) for path in paths], [len(p.points) for part in nodes.split()
+                                                               for p in path_edit.to_shape(part, shape).paths()])
+        self.assertTrue(all(len(path.points) >= 240 for path in paths))
+
+    def test_curves_survive_a_project_file_and_release(self):
+        shape, index = self.curved()
+        project = model.Project(100, 100, (shape,))
+        document = json.loads(json.dumps(model.project_document(project)))
+        self.assertEqual(document["version"], 20)
+        self.assertEqual(model.project_from_document(document), project)
+        self.assertEqual(model.project_version(model.Project(100, 100, (self.shape,))), 9, "straight ones are as before")
+        for change in ({"version": 19}, {"objects": [{**document["objects"][0], "handles": [[]]}]}):
+            with self.assertRaises(ValueError):
+                model.project_from_document({**document, **change})
+        released, _ = model.modify_selection((shape,), (0,), "Release Compound Path")
+        self.assertEqual([part.kind for part in released], ["Path"] * 3)
+        self.assertEqual(len(released[1].points), 5)
+        self.assertTrue(released[1].handles[index - 4])
+        for part, path in zip(released, shape.paths(), strict=True):
+            for p, q in zip(part.path().points, path.points, strict=True):
+                self.assertLess(math.dist(p, q), 1e-9)
+
+    def test_shear_keeps_the_curves_of_a_hidden_compound_path(self):
+        hidden = replace(self.curved()[0], visible=False)
+        sheared, = transforms.shear((hidden,), (0,), 10, 0)
+        self.assertEqual((sheared.visible, [len(ring) for ring in sheared.contours]), (False, [4, 5, 3]))
+        self.assertTrue(sheared.handles)
+
+    def test_curves_reach_studio3_and_stencilcraft_files(self):
+        shape, index = self.curved()
+        rings = studio3_export.outlines(shape)
+        self.assertEqual([len(ring.vertices) for ring in rings], [4, 5, 3])
+        self.assertIsNotNone(rings[1].vertices[index - 4].outgoing)
+        verbs = [e if isinstance(e, str) else next(iter(e)) for e in stencilcraft.shape_path(shape)]
+        self.assertEqual((verbs.count("MoveTo"), verbs.count("ClosePath"), verbs.count("CurveTo")), (3, 3, 2))
+
 
 
 if __name__ == "__main__":

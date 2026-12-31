@@ -23,9 +23,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from cutline import (calibration, config, cutters, editor_model, geometry, graphtec, job as job_mod, matrix_copy, regmarks,
+from cutline import (calibration, config, cutters, editor_model, geometry, graphtec, job as job_mod, matrix_copy, nest_job, regmarks,
                          template, transport)
-from cutline import importer
+from cutline import importer, sketch_edge
 from cutline.graphtec import CutSettings, Step
 
 
@@ -711,12 +711,29 @@ class TestMatrixCopyRegistration(unittest.TestCase):
         self.assertIn(matrix_copy.REGISTRATION_ERROR, self.build(two, True).blocked)
         self.assertEqual(self.build(two, False).blocked, [])
         self.assertEqual(self.build(matrix_copy.Options(1, 1), True).blocked, [])
+        self.assertEqual(self.build(matrix_copy.Options(1, 1, total=3, sheet=3), True).blocked, [],
+                         "the same printed sheet, three times")
+        self.assertEqual(self.build(matrix_copy.Options(2, 2, total=1), True).blocked, [], "one copy, left in place")
+        self.assertIn(matrix_copy.REGISTRATION_ERROR, self.build(matrix_copy.Options(2, 1, total=3, sheet=2), True).blocked)
         self.assertEqual(self.build(None, True).blocked, [])
         moved = matrix_copy.Options(gap_x=200, gap_y=200, fill=True)   # one copy, moved to the margin
         self.assertIn(matrix_copy.REGISTRATION_ERROR, self.build(moved, True).blocked)
 
     def test_a_copy_that_runs_off_the_sheet_is_refused(self):
         self.assertTrue(self.build(matrix_copy.Options(20, 1), False).blocked)
+
+
+class TestNestJobRegistration(unittest.TestCase):
+    """Nesting moves the cuts away from where they were printed."""
+
+    def test_a_nested_job_with_marks_is_refused(self):
+        path = template.CutPath(((60, 60), (80, 60), (80, 80), (60, 80)), True)
+        artwork = importer.Imported((path,), 100, 100, "part.svg", "mm")
+        blocked = [job_mod.build(imported=artwork, nest=nest, registration=marks).blocked
+                   for nest, marks in ((nest_job.Options(margin=60), True), (nest_job.Options(margin=60), False),
+                                       (None, True))]
+        self.assertIn(nest_job.REGISTRATION_ERROR, blocked[0])
+        self.assertEqual(blocked[1:], [[], []])
 
 
 class TestMarkZonesNeedRegistration(unittest.TestCase):
@@ -1002,10 +1019,53 @@ class TestSketchFillDensity(unittest.TestCase):
             self.assertEqual(verdict, "invalid")
             self.assertIn("Increase its line spacing", reason)
 
+    def test_too_many_dashes_waves_or_rings_are_refused(self):
+        for fill in (("dashes", 0.2, 0, True), ("waves", 0.2, 0, True), ("concentric", 0.2, 0, True)):
+            with self.subTest(fill=fill):
+                shape = editor_model.Shape("Rectangle", 10, 10, 190, 190, sketch=fill)
+                project = editor_model.Project(215.9, 279.4, (shape,))
+                verdict, reason = editor_model.send_handoff(project, None, None)
+                self.assertEqual(verdict, "invalid")
+                self.assertIn("Increase its line spacing", reason)
+                project = dataclasses.replace(project, shapes=(dataclasses.replace(shape, sketch=(fill[0], 5, 0, True)),))
+                self.assertEqual(editor_model.send_handoff(project, None, None), ("apply", "Cut"))
+
     def test_an_ordinary_sketch_is_not(self):
         project = editor_model.Project(215.9, 279.4, (self.shape(10.0),))
         self.assertEqual(editor_model.send_handoff(project, None, None), ("apply", "Cut"))
         self.assertGreater(len(project.artwork().paths), 20)
+
+
+class TestSketchEdgeDensity(unittest.TestCase):
+    """A sketch edge with too many dots or points, or dots that would overlap, is refused (sketch_edge.marks)."""
+
+    def verdict(self, *edge, width=190):
+        editor_model._edge_marks.cache_clear()   # an edge already worked out is not refused
+        shape = editor_model.Shape("Rectangle", 10, 10, width, 190, edge=edge)
+        return editor_model.send_handoff(editor_model.Project(215.9, 279.4, (shape,)), None, None)
+
+    def test_too_much_is_refused(self):
+        for edge, reason in ((("dots", 0.2, 0.2), "Increase its dot spacing"), (("dots", 2, 3), "too large"),
+                             (("sketch", 10, 0.1), "Lower its strokes")):
+            with self.subTest(edge=edge), mock.patch.object(sketch_edge, "MAX_DOTS", 3000), \
+                    mock.patch.object(sketch_edge, "MAX_POINTS", 20_000):
+                verdict, said = self.verdict(*edge)
+                self.assertEqual(verdict, "invalid")
+                self.assertIn(reason, said)
+
+    def test_many_outlines_shorter_than_the_spacing_are_counted(self):
+        rings = [(((x, y), (x + 1, y), (x, y + 1)), True) for x in range(0, 200, 2) for y in range(0, 200, 2)]
+        with self.assertRaisesRegex(ValueError, "Increase its dot spacing"):
+            sketch_edge.marks(rings, ("dots", 100, 0.2))
+        self.assertEqual(len(sketch_edge.marks(rings[:4000], ("dots", 100, 0.2))), 4000)
+        # The two ends of a line shorter than a dot share one.
+        lines = [((ring[0], (ring[0][0] + 0.1, ring[0][1])), False) for ring, _closed in rings[:4000]]
+        self.assertEqual(len(sketch_edge.marks(lines, ("dots", 100, 0.2))), 4000)
+
+    def test_ordinary_edges_are_not(self):
+        for edge in (("dots", 2, 0.8), ("stipple", 2, 0.8), ("sketch", 3, 0.4)):
+            with self.subTest(edge=edge):
+                self.assertEqual(self.verdict(*edge), ("apply", "Cut"))
 
 
 class TestStippleDensity(unittest.TestCase):
@@ -1450,6 +1510,77 @@ class TestRhinestoneGuards(unittest.TestCase):
         rhinestone.add_stones((big,), (0,), rhinestone.Settings(hole_mm=1))
         for place in ("linear", "radial"):
             self.refuses("more than", (big,), hole_mm=1, place=place)
+        stone = ("SS6", 2.6)
+        self.refuses("up to 12", (box,), pattern=(stone,) * 13)
+        rhinestone.add_stones((box,), (0,), rhinestone.Settings(pattern=(stone,) * 12))
+        self.refuses("hole diameter", (box,), pattern=(stone, ("SS6", 0)))
+
+    def test_single_stones_that_cannot_be_placed_or_removed_are_refused(self):
+        from dataclasses import replace
+        from cutline import rhinestone
+
+        def click(shapes, point, **settings):
+            return rhinestone.click(editor_model.Project(216, 279, shapes), point, rhinestone.Settings(**settings))[0]
+
+        shapes = click((), (50, 50))
+        with self.assertRaisesRegex(ValueError, "Too close"):
+            click(shapes, (53, 50))
+        self.assertEqual(len(rhinestone.holes(click(shapes, (54, 50))[0])), 2)
+        with self.assertRaisesRegex(ValueError, "Unlock"):
+            click((replace(shapes[0], locked=True),), (50, 50))
+        self.assertEqual(click(shapes, (50, 50)), ())
+        with self.assertRaisesRegex(ValueError, "hole diameter"):
+            click((), (50, 50), hole_mm=0)
+        with mock.patch.object(rhinestone, "MAX_STONES", 1), self.assertRaisesRegex(ValueError, "the most"):
+            click(shapes, (90, 50))
+
+    def test_own_stones_that_cannot_be_saved_are_refused(self):
+        from cutline import rhinestone
+        self.assertEqual(rhinestone.check_stone("Pearl", 4, 4), ("Pearl", 4.0, 4.0))
+        for message, name, stone, hole in (("stone name", " ", 4, 4.4), ("stone name", "x" * 41, 4, 4.4),
+                                           ("standard size", "ss10", 4, 4.4), ("stone diameter", "Pearl", 0.5, 4.4),
+                                           ("hole diameter", "Pearl", 4, 21), ("smaller than", "Pearl", 4, 3.9)):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, message):
+                rhinestone.check_stone(name, stone, hole)
+
+
+class TestEmbossGuards(unittest.TestCase):
+    def refuses(self, message, shapes, **settings):
+        from cutline import emboss
+        with self.assertRaisesRegex(ValueError, message):
+            emboss.add_lines(shapes, range(len(shapes)), emboss.Settings(**settings))
+
+    def test_lines_that_cannot_be_pressed_are_refused_and_others_are_not(self):
+        from cutline import emboss, sticker_assets
+        box = editor_model.Shape("Rectangle", 10, 10, 40, 40)
+        line = editor_model.Shape("Line", 10, 10, 40, 40)
+        narrow = editor_model.Shape("Rectangle", 0, 0, 2, 40)
+        photo = editor_model.Shape("Sticker", 0, 0, 10, 10, sticker=sticker_assets.Sticker("", "photo.png"))
+        out, made = emboss.add_lines((box, line), (0, 1), emboss.Settings())
+        self.assertEqual(len(made), 2)
+        self.refuses("Select a shape", ())
+        self.refuses("Select a shape", (out[made[0]],))
+        self.refuses("placed image", (box, photo))
+        self.refuses("closed shape", (line,), pattern="lines")
+        self.refuses("closed shape", (line,), score=True)
+        self.refuses("No emboss line fits", (narrow,), score=True, tip="wide")
+        self.assertTrue(emboss.add_lines((narrow,), (0,), emboss.Settings(score=True))[1])
+        self.refuses("spacing", (box,), spacing_mm=0.1)
+        self.refuses("spacing", (box,), spacing_mm=float("nan"))
+        self.refuses("emboss lines", (box,), score=True, passes=11)
+        big = editor_model.Shape("Rectangle", 0, 0, 900, 900)
+        for pattern in ("concentric", "spiral"):
+            self.assertTrue(emboss.add_lines((big,), (0,), emboss.Settings(pattern, 5))[1])
+            self.refuses("too many lines", (big,), pattern=pattern, spacing_mm=0.5)
+
+    def test_a_mirrored_design_is_refused_only_with_registration_marks(self):
+        from cutline import emboss
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 60, 60, 40, 40),))
+        for mirrored, registration in ((False, False), (False, True), (True, False), (True, True)):
+            built = job_mod.build(imported=dataclasses.replace(project, mirrored=mirrored).artwork(),
+                                  use_document_page=True, registration=registration)
+            with self.subTest(mirrored=mirrored, registration=registration):
+                self.assertEqual(built.blocked, [emboss.MIRROR_WITH_MARKS] if mirrored and registration else [])
 
 
 class TestLayerDropGuard(unittest.TestCase):

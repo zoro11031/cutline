@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from cutline import design_tiles, editor_model, matrix_copy, open_designs, presets, regmarks, send_sections, twomf
+from cutline import design_tiles, editor_model, matrix_copy, nest_job, open_designs, presets, regmarks, send_sections, twomf
 from cutline.editor_model import Layer, Project, Shape
 from cutline.importer import InkscapeMarks
 
@@ -332,6 +332,19 @@ class TabChecks:
         self.assertTrue(self.window.job.registration)
         self.assertEqual(editor_model.Registration.from_marks(self.window.job.marks), marks)
 
+    def test_nest_job_does_not_take_the_marks_off_a_cut_files_design(self):
+        self.use_cut_file(page(Shape("Rectangle", 40, 40, 10, 10)),
+                          inkscape_marks=InkscapeMarks(15, "three", 18, 0.5, insets_mm=(15, 15, 15, 15)))
+        self.choose_marks()
+        printed = editor_model.Registration.from_marks(self.window.job.marks)
+        self.nested(nest_job.Options())
+        self.assertEqual(self.window.job.blocked, [])
+        self.assertFalse(self.window.job.registration, "a nested job is cut without the mark scan")
+        self.window.edit_in_design()
+        self.assertEqual(self.design.project.registration, printed)
+        shape, = self.design.project.shapes
+        self.assertEqual((round(shape.x, 3), round(shape.y, 3)), (40, 40), "the design stays as drawn")
+
     def test_inkscape_marks_at_uneven_distances_stay_where_they_are_printed(self):
         own = InkscapeMarks(12, "three", 18, 0.5, window_mm=(12, 14, 200, 262))
         for copied in (False, True):
@@ -620,6 +633,11 @@ class QtTabTests(TabChecks, unittest.TestCase):
         self.window.set_matrix_copy(options)
         self.window.rebuild()
 
+    def nested(self, options):
+        self.window.job_nest = options
+        self.window.sync_layout_marks()
+        self.window.rebuild()
+
     def save_package(self, path):
         with mock.patch.object(self.window, "choose_output", return_value=path):
             self.window.save_package()
@@ -826,6 +844,11 @@ class GtkTabTests(TabChecks, unittest.TestCase):
 
     def copies(self, options):
         self.window.set_matrix_copy(options)
+        self.window.on_changed()
+
+    def nested(self, options):
+        self.window.job_nest = options
+        self.window.sync_layout_marks()
         self.window.on_changed()
 
     def save_package(self, path):

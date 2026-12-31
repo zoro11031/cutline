@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from cutline import cli, config, corner_test, importer, job, kerf, matrix_copy, template
+from cutline import cli, config, confirmation, corner_test, graphtec, importer, job, kerf, matrix_copy, template, transport
 from cutline.matrix_copy import Options
 
 
@@ -105,16 +105,49 @@ class MatrixCopyTests(unittest.TestCase):
 
     def test_the_window_says_how_many_fit_and_refuses_the_rest(self):
         letter = (215.9, 279.4)
-        self.assertTrue(matrix_copy.preview(PART, Options(5, 7), letter)[2])
-        _copied, text, usable = matrix_copy.preview(PART, Options(6, 7), letter)
+        self.assertTrue(matrix_copy.preview(PART, Options(5, 7), letter)[3])
+        _copied, _layout, text, usable = matrix_copy.preview(PART, Options(6, 7), letter)
         self.assertFalse(usable)
         self.assertIn("5 × 7", text)
+
+    def test_a_total_spreads_over_sheets_that_each_check_out(self):
+        jobs = [build(copies=Options(2, 3, total=14, sheet=sheet)) for sheet in (1, 2, 3)]
+        self.assertEqual([job.blocked for job in jobs], [[], [], []])
+        self.assertEqual([len(job.paths) // 2 for job in jobs], [6, 6, 2])
+        self.assertEqual(jobs[0].stream, jobs[1].stream, "a full sheet is the same whichever it is")
+        self.assertEqual(corners(jobs[2].paths), corners(jobs[0].paths)[:4])
+        with self.assertRaisesRegex(ValueError, "no sheet 4"):
+            build(copies=Options(2, 3, total=14, sheet=4))
+        self.assertEqual(build(copies=Options(2, 3, total=12)).copies.sheets, 2, "an exact fit adds no empty sheet")
+        self.assertEqual(len(build(copies=Options(2, 3, total=4)).paths), 8)
+
+    def test_the_next_sheet_follows_and_the_last_goes_back_to_the_first(self):
+        options = Options(2, 3, total=14)
+        for sheet, following in ((1, 2), (2, 3), (3, 1)):
+            layout = build(copies=dataclasses.replace(options, sheet=sheet)).copies
+            self.assertEqual(matrix_copy.next_sheet(options, layout).sheet, following)
+        self.assertIsNone(matrix_copy.next_sheet(Options(2, 3), build(copies=Options(2, 3)).copies))
+
+    def test_a_grid_too_wide_for_the_sheet_is_refused_from_any_sheet(self):
+        # The last sheet holds one copy, which fits; the sheets before it do not.
+        for sheet in (1, 2):
+            self.assertFalse(matrix_copy.preview(PART, Options(9, 1, total=10, sheet=sheet), (215.9, 279.4))[3])
+
+    def test_only_a_later_sheet_asks_for_the_sheet_to_be_loaded(self):
+        def asked(sheet, scan_only=False):
+            return confirmation.build_send_confirmation(build(copies=Options(2, 3, total=14, sheet=sheet)), ("usb", None),
+                                                        scan_only=scan_only, tested_presets=())
+        self.assertEqual((asked(1).title, asked(1).confirm_label), ("Cut sheet 1 of 3?", "Cut"))
+        self.assertIn("load sheet 2", asked(2).lead)
+        self.assertEqual(asked(3).confirm_label, "Sheet Is Loaded, Cut")
+        self.assertNotIn("next sheet", asked(3).lead)
 
     def test_settings_that_cannot_be_cut_are_refused(self):
         line = drawing(template.CutPath(((10, 10), (60, 10)), False))
         busy = drawing(template.CutPath(tuple((10 + n % 2, 10 + n / 1e4) for n in range(50_000)), False))
         for artwork, options in ((PART, Options(0, 2)), (PART, Options(gap_x=-1)), (PART, Options(gap_y=float("nan"))),
                                  (PART, Options(fill=True, margin=95)), (PART, Options(100, 100)),
+                                 (PART, Options(1, 1, total=101)), (PART, Options(total=-1)), (PART, Options(sheet=0)),
                                  (line, Options(gap_y=0, fill=True)), (busy, Options(3, 3)), (drawing(), Options())):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 build(artwork, options)
@@ -123,7 +156,7 @@ class MatrixCopyTests(unittest.TestCase):
         self.assertEqual(build(busy, Options(1, 1)).copies.count, 1, "one copy is the job as it was")
 
     def test_the_command_line_cuts_copies(self):
-        def cut(*args):
+        def cut(*args, send=("--dry-run",)):
             printed = io.StringIO()
             with TemporaryDirectory() as folder, mock.patch.object(cli, "_console", None), \
                     mock.patch.object(config, "CONFIG_DIR", Path(folder)), \
@@ -132,7 +165,7 @@ class MatrixCopyTests(unittest.TestCase):
                 source.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" '
                                   'viewBox="0 0 100 100"><path d="M10 10h20v30h-20z" stroke="red" fill="none"/></svg>')
                 try:
-                    code = cli.main(["cut", "--dry-run", "--from", str(source), *args])
+                    code = cli.main(["cut", *send, "--from", str(source), *args])
                 except SystemExit as error:
                     code = error.code
             return code, printed.getvalue()
@@ -142,11 +175,27 @@ class MatrixCopyTests(unittest.TestCase):
         self.assertIn("6 copies, 3 × 2", text)
         code, text = cut("--no-registration", "--copies", "fill", "--copy-margin", "10", "--skip", "5")
         self.assertEqual(code, 0, text)
+        code, text = cut("--no-registration", "--copies", "2x2", "--copy-total", "6", "--copy-sheet", "2")
+        self.assertEqual(code, 0, text)
+        self.assertIn("Sheet 2 of 2: 2 copies", text)
         for refused in (("--copies", "3x2"), ("--copy-gap", "5"), ("--no-registration", "--copies", "3x"),
                         ("--no-registration", "--copies", "2x2", "--copy-margin", "5"),
+                        ("--no-registration", "--copies", "2x2", "--copy-sheet", "2"), ("--copy-total", "4"),
+                        ("--no-registration", "--copies", "2x2", "--copy-total", "6", "--copy-sheet", "3"),
                         ("--no-registration", "--copies", "2x2", "--skip", "4")):
             with self.subTest(refused=refused):
                 self.assertNotEqual(cut(*refused)[0], 0)
+
+        cutter = mock.MagicMock(device=graphtec.device_by_name("Silhouette Cameo 4"), can_read=True)
+        cutter.__enter__.return_value = cutter
+        cutter.status.return_value, cutter.run.return_value = "ready", 99
+        with mock.patch.object(transport, "open_transport", return_value=cutter):
+            for sheet, following in (("1", True), ("2", False)):
+                cutter.run.reset_mock()
+                code, text = cut("--no-registration", "--copies", "2x2", "--copy-total", "6", "--copy-sheet", sheet,
+                                 send=("-y",))
+                self.assertEqual((code, cutter.run.call_count), (0, 1), "a run cuts one sheet")
+                self.assertEqual("--copy-sheet 2" in text, following, text)
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 import array
 import ctypes
 from dataclasses import asdict, dataclass, replace
+from functools import lru_cache
 import itertools
 import json
 import math
@@ -12,7 +13,7 @@ import zlib
 
 from . import _native, actions, files, geometry, graphtec, importer, perforation, regmarks, template, toolpath, vector_regions
 from .sticker_assets import Sticker
-from . import sketch, stipple, text_runs
+from . import sketch, sketch_edge, stipple, text_runs
 
 
 KINDS = ("Rectangle", "Rounded rectangle", "Ellipse", "Line")
@@ -29,6 +30,10 @@ ACTIONS = ("Cut", "Score", "None")
 # Every style but Solid cuts as a perforation (perforation.PATTERNS), as in Studio.
 LINE_STYLES = {"solid": "Solid", "dotted": "Dashed 1 mm", "dashed": "Dashed 2.5 mm", "dashed-5": "Dashed 5 mm",
                "dashed-3-1": "Dashed 3 mm, 1 mm gap", "dash-dot": "Dash Dot"}
+# Studio's Corner Style and End Cap Style. They change how a line looks and prints, never how it cuts.
+LINE_CORNERS = {"corner": "Corner", "round": "Rounded"}
+LINE_CAPS = {"flat": "Flat", "square": "Square", "round": "Rounded"}
+PRINTED_LINE_MM = 0.35   # the width a hairline takes when its line is set to print: 1 point
 ALL_ACTIONS = "All actions"
 ALIGNMENTS = ("Align Left", "Center Horizontally", "Align Right",
               "Align Top", "Center Vertically", "Align Bottom",
@@ -45,7 +50,6 @@ CENTER_REFERENCE = REFERENCE_POINTS.index("Center")
 SHAPE_LIMIT = 1000
 _COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 MULTI_CONTOUR_KINDS = ("Compound", "Text", "Sticker")
-POINT_EDIT_KINDS = ("Line", "Path", "Compound")
 # Studio's Modify family; the compound-path pair sits in the Object menu itself.
 MODIFY_OPERATIONS = ("Weld", "Subtract", "Subtract All", "Intersect", "Divide", "Crop")
 PATH_OPERATIONS = (*MODIFY_OPERATIONS, "Make Compound Path", "Release Compound Path")
@@ -128,7 +132,7 @@ def _native_editor():
     try:
         pointer, size, real, flag = ctypes.c_void_p, ctypes.c_size_t, ctypes.c_double, ctypes.c_int32
         lib.cutline_editor_outline.argtypes = [flag, pointer, size, pointer, size, pointer, flag,
-                                               pointer, flag, pointer, size, pointer]
+                                               pointer, flag, pointer, size, pointer, pointer]
         lib.cutline_editor_outline.restype = ctypes.c_int64
         lib.cutline_editor_hit.argtypes = [pointer, pointer, size, size, flag, real, real, real]
         lib.cutline_editor_hit.restype = ctypes.c_int64
@@ -188,13 +192,17 @@ class Shape:
     holder: int | None = None
     line_style: str = "solid"
     line_width_mm: float = 0.0
+    line_corner: str = "corner"
+    line_cap: str = "flat"
+    print_line: bool = False   # Studio's Print Lines: the line prints on the Print & Cut sheet
     contours: tuple[tuple[tuple[float, float], ...], ...] = ()
     text: TextSpec | None = None
     sticker: Sticker | None = None
     layer: str = ""
-    # Bezier handles for a Path, one entry per point: () for a plain corner,
-    # or (in handle, out handle, smooth) in the same 0..1 frame as `points`
-    # (handles may lie outside it). Empty for every other kind.
+    # Bezier handles for a Path or Compound, one entry per point (a Compound's
+    # contours one after another): () for a plain corner, or (in handle, out
+    # handle, smooth) in the same 0..1 frame as the points (handles may lie
+    # outside it). Empty for every other kind.
     handles: tuple = ()
     name: str = ""
     locked: bool = False
@@ -206,14 +214,15 @@ class Shape:
     gradient: tuple = ()
     # Studio's pattern fill: (PNG as base64, tile width in mm), or ().
     pattern: tuple = ()
-    # A sketch fill (cutline/sketch.py): (line spacing in mm, angle in degrees,
-    # crosshatch, outline), a stipple fill (cutline/stipple.py), or (). Its lines or
-    # dots are cut or drawn as the object is.
+    # A sketch fill, as cutline/sketch.py describes it, or (). Its lines or dots
+    # are cut or drawn as the object is.
     sketch: tuple = ()
     # What a foreign document said about this object that Cutline has no field
     # for, kept as JSON text so saving back to that format loses nothing (see
     # cutline/stencilcraft.py). Opaque here; "" for none.
     extra: str = ""
+    # A sketch edge in place of the outline, as cutline/sketch_edge.py describes it, or ().
+    edge: tuple = ()
 
     def paths(self):
         """The cut paths on the page. A shape never changes, so they are
@@ -222,7 +231,8 @@ class Shape:
         if cached is None:
             if self.kind not in MULTI_CONTOUR_KINDS:
                 cached = (self.path(),)
-            elif (self.rotation or self.flip_x or self.flip_y) and sum(map(len, self.contours)) > _FEW_TURNED:
+            elif self.handles or ((self.rotation or self.flip_x or self.flip_y)
+                                  and sum(map(len, self.contours)) > _FEW_TURNED):
                 flat, offsets = self._outline()
                 points = _pairs(flat)
                 cached = tuple(self._labeled(points[a:b], True) for a, b in zip(offsets, offsets[1:]))
@@ -231,6 +241,13 @@ class Shape:
                                                     for x, y in ring), True) for ring in self.contours)
             object.__setattr__(self, "_paths", cached)
         return cached
+
+    def rings(self):
+        """(points, handles) of each contour of a Path or Compound, in the shape's 0..1 frame."""
+        contours = self.contours if self.kind in MULTI_CONTOUR_KINDS else (self.points,)
+        handles = self.handles or ((),) * sum(map(len, contours))
+        starts = itertools.accumulate(map(len, contours), initial=0)
+        return tuple((ring, handles[start:start + len(ring)]) for ring, start in zip(contours, starts))
 
     def path(self):
         if self.kind in MULTI_CONTOUR_KINDS:
@@ -269,17 +286,17 @@ class Shape:
             if self.kind == "Path":
                 count = len(self.points)
                 flat = _pack(self.points)
-                if self.handles:
-                    # A point without a handle stands for its own handles.
-                    ends = []
-                    for i, p in enumerate(self.points):
-                        entry = self.handles[i]
-                        ends += (entry[0], entry[1]) if entry else (p, p)
-                    handles = _pack(ends)
             else:
                 flat = _pack(tuple(itertools.chain.from_iterable(self.contours)))
                 offsets = _offsets(self.contours)
                 count, rings = len(flat) // 2, len(self.contours)
+            if self.handles:
+                # A point without a handle stands for its own handles.
+                ends = []
+                for points, entries in self.rings():
+                    for p, entry in zip(points, entries):
+                        ends += (entry[0], entry[1]) if entry else (p, p)
+                handles = _pack(ends)
             cached = _FRAME, flat, offsets, handles, count, rings
             object.__setattr__(self, "_input", cached)
         return cached
@@ -295,23 +312,26 @@ class Shape:
         return _FRAME_PARAMS.pack(self.x, self.y, self.width, self.height, self.x + self.width / 2,
                                   self.y + self.height / 2, c * fx, s * fy, s * fx, c * fy), True
 
-    def _call(self, source, out, cap, extent):
+    def _call(self, source, out, cap, extent, starts=None):
         mode, flat, offsets, handles, count, rings = source
         params, turned = self._params()
         return _checked(_native_editor().cutline_editor_outline(
             mode, _address(flat), count, _address(offsets), rings, _address(handles), self.closed,
-            params, turned, _address(out), cap, extent))
+            params, turned, _address(out), cap, extent, _address(starts)))
 
     def _outline(self):
         """The outline from the library, flat: (x, y, x, y, ...) and each ring's first point."""
         source = self._local()
-        _, _, offsets, handles, count, _ = source
+        _, _, offsets, handles, count, rings = source
+        starts = None
         extent = (ctypes.c_double * 4)()
         if handles is not None:
             # A segment gives at most 64 points. Long paths are counted first.
-            count = 1 + 64 * count if count <= 16 else self._call(source, None, 0, extent)
+            count = max(rings, 1) + 64 * count if count <= 16 else self._call(source, None, 0, extent)
+            if offsets is not None:
+                offsets = starts = array.array(_UINT_PTR, offsets)
         out = array.array("d", bytes(16 * count))
-        written = self._call(source, out, count, extent)
+        written = self._call(source, out, count, extent, starts)
         del out[2 * written:]
         return out, offsets if offsets is not None else array.array(_UINT_PTR, (0, written))
 
@@ -773,6 +793,10 @@ def modify_selection(shapes, indices, operation):
         start = indices[0]
         shape = shapes[start]
         replacement = tuple(styled_contours((path,), shape) for path in shape.paths())
+        if shape.handles:
+            from . import path_edit
+            replacement = tuple(path_edit.to_shape(ring, path)
+                                for ring, path in zip(path_edit.nodes(replace(shape, visible=True)).split(), replacement))
     else:
         if len(indices) < 2:
             raise ValueError(f"Select at least two closed objects for {operation.lower()}.")
@@ -825,24 +849,40 @@ def _split_operation(shapes, indices, operation, selected):
     return remaining[:start] + tuple(replacement) + remaining[start:], range(start, start + len(replacement))
 
 
+def set_print_line(shapes, indices, value):
+    """The shapes with Print line on or off. A hairline has no width to print, so it gets one."""
+    return tuple(shape if i not in indices else replace(
+        shape, print_line=value, line_width_mm=(shape.line_width_mm or PRINTED_LINE_MM) if value else shape.line_width_mm)
+        for i, shape in enumerate(shapes))
+
+
+def line_look(shape):
+    """Everything about how a shape's line looks, for replace() on another shape."""
+    return {name: getattr(shape, name) for name in
+            ("line_style", "line_width_mm", "line_corner", "line_cap", "print_line")}
+
+
 def detach_lines(shapes, indices):
     """Studio's Detach Lines: a filled shape becomes its fill (printed, not cut)
     and its outline (cut), as two objects. A sketch fill becomes an object of its
-    own too, so its lines and the outline can use different tools."""
+    own too, so its lines and the outline, or the sketch edge that replaces it, can
+    use different tools."""
     filled = [i for i in indices if shapes[i].closed
-              and (shapes[i].fill or (sketchable(shapes[i]) and shapes[i].sketch and shapes[i].sketch[3]))]
+              and (shapes[i].fill or (sketchable(shapes[i]) and shapes[i].sketch and
+                                      (shapes[i].sketch[3] or shapes[i].edge)))]
     if not filled:
         raise ValueError("Detach Lines needs a selected shape with a fill or sketch fill.")
     out, made = [], []
     for index, shape in enumerate(shapes):
         if index in filled:
             if shape.fill:
-                out.append(replace(shape, stroke="", line_width_mm=0.0, action="None", group=None, sketch=()))
+                out.append(replace(shape, stroke="", line_width_mm=0.0, print_line=False, action="None",
+                                   group=None, sketch=(), edge=()))
             if shape.sketch:
                 made.append(len(out))
                 out.append(replace(shape, fill="", gradient=(), pattern=(), shadow=(), group=None,
-                                   sketch=(*shape.sketch[:3], False)))
-            if not shape.sketch or shape.sketch[3]:
+                                   sketch=(*shape.sketch[:3], False), edge=()))
+            if not shape.sketch or shape.sketch[3] or shape.edge:
                 made.append(len(out))
                 out.append(replace(shape, fill="", group=None, sketch=()))
         else:
@@ -1047,6 +1087,14 @@ def preview_shapes(before, after):
                  if index >= len(before) or (shape is not before[index] and shape != before[index]))
 
 
+def preview_paths(shape):
+    """What the canvas draws for a previewed shape: its outline and the lines of its sketch fill."""
+    try:
+        return *shape.paths(), *sketch_lines(shape)
+    except ValueError:      # a fill too dense to draw, which is refused when it is applied
+        return shape.paths()
+
+
 SHADOW_DEFAULT = (1.5, 1.5, "#000000", 50)
 
 
@@ -1078,15 +1126,29 @@ def valid_pattern(pattern):
 
 
 def valid_sketch(value):
-    """A sketch fill: line spacing, angle, and whether it is crosshatched and keeps the outline.
-    A stipple fill: its name, density, dot size, and whether it keeps the outline."""
+    """A sketch fill as cutline/sketch.py describes it: lines, a named line pattern, or dots."""
     if not isinstance(value, (tuple, list)) or len(value) != 4:
         return False
-    if value[0] == stipple.KIND:
-        return (type(value[1]) is int and _number(value[1], *stipple.DENSITY) and _number(value[2], *stipple.SIZE_MM)
-                and not stipple.problem(value[1], value[2]) and type(value[3]) is bool)
+    if isinstance(value[0], str):
+        if value[0] in stipple.KINDS:
+            return (type(value[1]) is int and _number(value[1], *stipple.DENSITY) and
+                    _number(value[2], *stipple.SIZE_MM) and not stipple.problem(value[1], value[2], value[0]) and
+                    type(value[3]) is bool)
+        return (value[0] in sketch.NAMED and _number(value[1], *sketch.SPACING_MM) and
+                _number(value[2], -360, 360) and type(value[3]) is bool)
     return (_number(value[0], *sketch.SPACING_MM)
             and _number(value[1], -360, 360) and type(value[2]) is bool and type(value[3]) is bool)
+
+
+def valid_edge(value):
+    """A sketch edge as cutline/sketch_edge.py describes it: strokes, or dots."""
+    if not isinstance(value, (tuple, list)) or len(value) != 3 or value[0] not in list(sketch_edge.PATTERNS):
+        return False
+    if value[0] in sketch_edge.DOTTED:
+        return (_number(value[1], *sketch_edge.SPACING_MM) and _number(value[2], *stipple.SIZE_MM) and
+                not sketch_edge.problem(value[1], value[2]))
+    return (type(value[1]) is int and _number(value[1], *sketch_edge.STROKES) and
+            _number(value[2], *sketch_edge.WANDER_MM))
 
 
 def sketchable(shape):
@@ -1094,11 +1156,17 @@ def sketchable(shape):
     return shape.sticker is None and shape.kind != "Line" and shape.closed
 
 
+def edgeable(shape):
+    """Whether an object has an outline of its own for a sketch edge: not a placed image."""
+    return shape.sticker is None
+
+
 def sketch_lines(shape, *, wait=True):
-    """The lines of a shape's sketch fill on the page, as open paths, or its stipple dots, as
-    closed ones. See sketch.marks for `wait`
-    and the ValueError for a fill that is too dense."""
-    if not shape.sketch or not sketchable(shape):
+    """The lines of a shape's sketch fill and edge on the page, with its dots and rings as closed
+    paths. See sketch.marks for `wait` and the ValueError for a fill that is too dense."""
+    fills = shape.sketch and sketchable(shape)
+    edged = shape.edge and edgeable(shape)
+    if not fills and not edged:
         return ()
     # Kept with the place it was worked out for, so a copy of the shape elsewhere does not reuse it.
     place, cached = shape.__dict__.get("_sketch_lines", (None, None))
@@ -1106,20 +1174,32 @@ def sketch_lines(shape, *, wait=True):
         # The same outline anywhere on the page has the same lines, so a move does not hatch again.
         outline = Shape(shape.kind, 0, 0, shape.width, shape.height, shape.radius, shape.rotation,
                         shape.flip_x, shape.flip_y, points=shape.points, contours=shape.contours,
-                        handles=shape.handles)
-        found = sketch.marks(outline, lambda: (path.points for path in outline.paths()), shape.sketch, wait=wait)
-        if found is None:
-            return None
+                        handles=shape.handles, closed=shape.closed)
+        found = []
+        if fills:
+            lines = sketch.marks(outline, lambda: (path.points for path in outline.paths()), shape.sketch, wait=wait)
+            if lines is None:
+                return None
+            closed = sketch.closed(shape.sketch)
+            found.extend((line, closed) for line in lines)
+        if edged:
+            found.extend(_edge_marks(outline, shape.edge))
         label = f"Sketch|{shape.stroke}" if shape.stroke else "Sketch"
-        dotted = shape.sketch[0] == stipple.KIND
-        cached = tuple(template.CutPath(tuple((shape.x + x, shape.y + y) for x, y in line), closed=dotted,
-                                        label=label, fill=shape.fill, kerf=False) for line in found)
+        cached = tuple(template.CutPath(tuple((shape.x + x, shape.y + y) for x, y in line), closed=closed,
+                                        label=label, fill=shape.fill, kerf=False) for line, closed in found)
         object.__setattr__(shape, "_sketch_lines", ((shape.x, shape.y), cached))
     return cached
 
 
+@lru_cache(maxsize=256)
+def _edge_marks(outline, edge):
+    return sketch_edge.marks([(path.points, path.closed) for path in outline.paths()], edge)
+
+
 def outline_cut(shape):
-    """Whether the shape's outline is part of the job, not only the lines of its sketch fill."""
+    """Whether the shape's outline is part of the job, not only the lines of its sketch fill or edge."""
+    if shape.edge and edgeable(shape):
+        return False
     return not (shape.sketch and sketchable(shape)) or shape.sketch[3]
 
 
@@ -1137,6 +1217,24 @@ def set_sketch(shapes, indices, value):
 def selected_sketch(shapes, indices):
     """The sketch fill the selected objects share, or ()."""
     found = {shapes[i].sketch for i in indices if sketchable(shapes[i])}
+    return found.pop() if len(found) == 1 else ()
+
+
+def set_edge(shapes, indices, value):
+    """The shapes with a sketch edge, or none for (), on every selected object that can have one.
+    Raises ValueError when it would be too much for one of them."""
+    out = list(shapes)
+    for i in indices:
+        if not value or edgeable(out[i]):
+            out[i] = replace(out[i], edge=value)
+            if value:
+                sketch_lines(out[i])
+    return tuple(out)
+
+
+def selected_edge(shapes, indices):
+    """The sketch edge the selected objects share, or ()."""
+    found = {shapes[i].edge for i in indices if edgeable(shapes[i])}
     return found.pop() if len(found) == 1 else ()
 
 
@@ -1283,18 +1381,18 @@ def artwork(shapes, width, height, action="Cut", layers=(), *, kerf=None):
         layer_tuple = ((base_layer, *scored, actions.HOLDER_SETTINGS[shape.holder])
                        if shape.holder else (base_layer, *scored))
         moves = shape.action == "Cut" and kerf_applies(shape)
-        paths.extend(replace(path, layer=layer_tuple, shape=number) for path in sketch_lines(shape))
+        paths.extend(replace(path, layer=layer_tuple, shape=number, group=shape.group) for path in sketch_lines(shape))
         if not outline_cut(shape):
             continue
         if home in edged and shape.action == "Cut" and perforation.pattern(shape.line_style) is None:
             rings = [path.points for path in shape.paths() if path.closed]
             if rings:
                 edges.setdefault((layer_tuple, shape.stroke), []).append(rings)
-            paths.extend(replace(path, layer=layer_tuple, shape=number, kerf=moves)
+            paths.extend(replace(path, layer=layer_tuple, shape=number, group=shape.group, kerf=moves)
                          for path in shape.paths() if not path.closed)
             continue
         for path in drawn_paths(shape):
-            paths.append(replace(path, layer=layer_tuple, shape=number, kerf=moves))
+            paths.append(replace(path, layer=layer_tuple, shape=number, group=shape.group, kerf=moves))
     for (layer_tuple, stroke), objects in edges.items():
         # Welded outlines belong to no one object; the kerf takes them together.
         label = f"Cut Edge|{stroke}" if stroke else "Cut Edge"
@@ -1695,12 +1793,17 @@ class Project:
     # Document-level content of a foreign document Cutline has no field for,
     # kept as JSON text for saving back (see Shape.extra).
     extra: str = ""
+    # Send the page flipped left to right, to emboss from the back (cutline/emboss.py). Drawn as designed.
+    mirrored: bool = False
 
     def artwork(self, action="Cut"):
         drawing = artwork(self.shapes, self.width, self.height, action, self.layers, kerf=self.kerf)
         if self.registration is not None and not self.registration.card_maker_shape:
             # Send's mark settings cannot describe these marks, so the cut carries them.
             drawing = replace(drawing, sheet_marks=self.registration.on_page(self.width, self.height))
+        if self.mirrored:
+            from . import emboss
+            drawing = emboss.mirrored(drawing)
         return drawing
 
 
@@ -1798,6 +1901,11 @@ class History:
             self.current = self.future.pop()
 
 
+def _sketch_version(value):
+    """The first project version that can hold a sketch fill."""
+    return 15 if not isinstance(value[0], str) else 16 if value[0] == stipple.KIND else 21
+
+
 def project_version(project):
     """The lowest format version that can hold every feature the project uses."""
     project = _stored(project)
@@ -1834,6 +1942,16 @@ def project_version(project):
         version = 17
     if any(shape.text and shape.text.runs for shape in project.shapes):
         version = 18
+    if project.mirrored:
+        version = 19
+    if any(shape.kind == "Compound" and shape.handles for shape in project.shapes):
+        version = 20
+    if any(shape.sketch and _sketch_version(shape.sketch) == 21 for shape in project.shapes):
+        version = 21
+    if any(shape.edge for shape in project.shapes):
+        version = 22
+    if any(shape.line_corner != "corner" or shape.line_cap != "flat" or shape.print_line for shape in project.shapes):
+        version = 23
     return version
 
 
@@ -1879,9 +1997,10 @@ def project_document(project):
     for shape in project.shapes:
         fields = asdict(shape)
         for name, default in (("holder", None), ("line_style", "solid"), ("line_width_mm", 0.0),
+                              ("line_corner", "corner"), ("line_cap", "flat"), ("print_line", False),
                               ("text", None), ("contours", ()), ("sticker", None), ("layer", ""),
                               ("handles", ()), ("name", ""), ("locked", False), ("shadow", ()),
-                              ("gradient", ()), ("pattern", ()), ("sketch", ()), ("extra", "")):
+                              ("gradient", ()), ("pattern", ()), ("sketch", ()), ("edge", ()), ("extra", "")):
             if fields[name] == default:
                 del fields[name]
         if fields.get("text"):
@@ -1907,6 +2026,8 @@ def project_document(project):
             if key not in ("color", "cut_edge", "pause_after") or value} for layer in project.layers]
     if project.kerf is not None:
         document["kerf"] = asdict(project.kerf)
+    if project.mirrored:
+        document["mirrored"] = True
     if project.extra:
         document["extra"] = project.extra
     return document
@@ -2068,9 +2189,21 @@ def styled_contours(paths, original, *, compound=False):
         converted = compound_shape(tuple(path.points for path in paths))
     return replace(converted, stroke=original.stroke, fill=original.fill, visible=original.visible,
                    action=original.action, group=original.group, holder=original.holder,
-                   line_style=original.line_style, line_width_mm=original.line_width_mm,
-                   layer=original.layer, name=original.name, locked=original.locked,
-                   sketch=original.sketch)
+                   **line_look(original), layer=original.layer, name=original.name, locked=original.locked,
+                   sketch=original.sketch, edge=original.edge, extra=reshaped_extra(original.extra))
+
+
+def reshaped_extra(extra):
+    """What an object remembers from StencilCraft once its outline has changed: how it is cut (kiss
+    cut and the rest) and the number that finds its operation's settings, not the old outline."""
+    try:
+        kept = json.loads(extra) if extra else {}
+    except ValueError:
+        return ""
+    if not isinstance(kept, dict):
+        return ""
+    kept = {key: kept[key] for key in ("id", "kind", "production") if key in kept}
+    return json.dumps(kept, separators=(",", ":")) if kept else ""
 
 
 def compound_shape(rings, *, text=None):
@@ -2083,19 +2216,6 @@ def compound_shape(rings, *, text=None):
         raise ValueError("The contours are outside the editable range or smaller than 0.1 mm.")
     normalized = tuple(tuple(((u-x)/w, (v-y)/h) for u, v in ring) for ring in rings)
     return Shape("Text" if text else "Compound", x, y, w, h, contours=normalized, text=text)
-
-
-def nearest_vertex(shape, pointer):
-    return min((math.dist(pointer, point), (i, j)) for i, path in enumerate(shape.paths())
-               for j, point in enumerate(path.points))
-
-
-def move_vertex(shape, index, position):
-    contour, vertex = (0, index) if isinstance(index, int) else index
-    paths = list(shape.paths())
-    path = paths[contour]
-    paths[contour] = replace(path, points=path.points[:vertex] + (position,) + path.points[vertex+1:])
-    return styled_contours(paths, shape)
 
 
 def smooth_points(points, *, closed=True, steps=10):
@@ -2192,7 +2312,7 @@ def load_project(path, legacy_registration=None):
 
 def project_from_document(document, legacy_registration=None):
     """A project from its saved JSON, every field checked (a .2mf carries one)."""
-    if not isinstance(document, dict) or document.get("version") not in range(1, 19):
+    if not isinstance(document, dict) or document.get("version") not in range(1, 24):
         raise ValueError("Unsupported template project version.")
     page = document.get("page_mm")
     if not isinstance(page, list) or len(page) != 2 or not all(_number(v, 1) for v in page):
@@ -2243,7 +2363,8 @@ def project_from_document(document, legacy_registration=None):
             required = fields if legacy else fields - {"stroke", "fill", "group", "holder", "line_style",
                                                         "line_width_mm", "contours", "text", "sticker", "layer",
                                                         "handles", "name", "locked", "shadow", "gradient",
-                                                        "pattern", "sketch", "extra"}
+                                                        "pattern", "sketch", "edge", "extra", "line_corner",
+                                                        "line_cap", "print_line"}
             if not isinstance(item, dict) or not required <= item.keys() <= fields:
                 raise TypeError("incomplete shape")
             shape = Shape(**item)
@@ -2258,6 +2379,9 @@ def project_from_document(document, legacy_registration=None):
                      _number(shape.rotation, -360, 360) and shape.action in ACTIONS and
                      (shape.holder is None or (type(shape.holder) is int and shape.holder in (1, 2))) and
                      shape.line_style in LINE_STYLES and _number(shape.line_width_mm, 0, 5) and
+                     shape.line_corner in LINE_CORNERS and shape.line_cap in LINE_CAPS and
+                     type(shape.print_line) is bool and
+                     (document["version"] >= 23 or not {"line_corner", "line_cap", "print_line"} & item.keys()) and
                      (shape.group is None or (type(shape.group) is int and shape.group > 0)) and
                      isinstance(shape.layer, str) and len(shape.layer) <= 100 and "\0" not in shape.layer and
                      (not shape.layer or document["version"] >= 4) and
@@ -2267,15 +2391,17 @@ def project_from_document(document, legacy_registration=None):
                      (not shape.shadow or (document["version"] >= 9 and valid_shadow(shape.shadow))) and
                      (not shape.gradient or (document["version"] >= 10 and valid_gradient(shape.gradient))) and
                      (not shape.pattern or (document["version"] >= 10 and valid_pattern(shape.pattern))) and
-                     (not shape.sketch or (valid_sketch(shape.sketch) and document["version"] >=
-                                           (16 if shape.sketch[0] == stipple.KIND else 15))) and
+                     (not shape.sketch or (valid_sketch(shape.sketch) and
+                                           document["version"] >= _sketch_version(shape.sketch))) and
+                     (not shape.edge or (document["version"] >= 22 and valid_edge(shape.edge))) and
                      (not shape.extra or (document["version"] >= 13 and valid_extra(shape.extra))) and
                      all(type(v) is bool for v in (shape.closed, shape.visible, shape.flip_x, shape.flip_y)))
             shape = replace(shape, stroke=stroke_color(shape.stroke), fill=stroke_color(shape.fill),
                             shadow=tuple(shape.shadow) if valid and shape.shadow else (),
                             gradient=tuple(shape.gradient) if valid and shape.gradient else (),
                             pattern=tuple(shape.pattern) if valid and shape.pattern else (),
-                            sketch=tuple(shape.sketch) if valid and shape.sketch else ())
+                            sketch=tuple(shape.sketch) if valid and shape.sketch else (),
+                            edge=tuple(shape.edge) if valid and shape.edge else ())
             if shape.kind == "Path":
                 points = tuple(tuple(p) for p in shape.points)
                 valid = (valid and len(points) >= 2 and min(shape.width, shape.height) >= 0 and
@@ -2284,7 +2410,7 @@ def project_from_document(document, legacy_registration=None):
                 valid = valid and (not shape.handles or (handles is not None and document["version"] >= 6))
                 shape = replace(shape, points=points, handles=handles or ())
             else:
-                valid = (valid and not shape.points and not shape.handles and
+                valid = (valid and not shape.points and (not shape.handles or shape.kind == "Compound") and
                          (shape.kind == "Line" or min(shape.width, shape.height) >= 0.1))
                 shape = replace(shape, points=())
             if shape.kind in MULTI_CONTOUR_KINDS:
@@ -2302,6 +2428,10 @@ def project_from_document(document, legacy_registration=None):
                              (not spec.runs or document["version"] >= 18))
                 else:
                     spec = None
+                if shape.handles:
+                    handles = _valid_handles(shape.handles, sum(map(len, rings)))
+                    valid = valid and handles is not None and document["version"] >= 20
+                    shape = replace(shape, handles=handles or ())
                 valid = valid and (valid_text(spec) if spec else shape.text is None)
                 shape = replace(shape, contours=rings, text=spec)
             else:
@@ -2331,7 +2461,11 @@ def project_from_document(document, legacy_registration=None):
     extra = document.get("extra", "")
     if extra and (document["version"] < 13 or not valid_extra(extra)):
         raise ValueError("Invalid embedded document data.")
-    return Project(*page, tuple(result), registration, mat, guides=guides, layers=layers, kerf=kerf, extra=extra)
+    mirrored = document.get("mirrored", False)
+    if type(mirrored) is not bool or (mirrored and document["version"] < 19):
+        raise ValueError("Invalid project mirror setting.")
+    return Project(*page, tuple(result), registration, mat, guides=guides, layers=layers, kerf=kerf,
+                   mirrored=mirrored, extra=extra)
 
 
 # Kept foreign data is bounded like the documents it came from.

@@ -20,7 +20,7 @@ import math
 import unittest
 from unittest import mock
 
-from cutline import (presets, ble, calibration, config, corner_test, design_tools, importer, materials, matrix_copy, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet, sketch, stipple,
+from cutline import (presets, ble, calibration, config, corner_test, design_tools, emboss, importer, insets, materials, matrix_copy, nest_job, pixscan, cutters, editor_model, graphtec, job, regmarks, rfcomm, sheet, sketch, sketch_edge, stipple,
                          starting_guide, stencilcraft, sticker_print, testcut, tooling, transport, twomf, studio3_export, verify)
 
 
@@ -458,6 +458,15 @@ CASES += (
      ["tests.test_guards.TestMatrixCopyRegistration"]),
     (matrix_copy, "registration_errors", lambda _layout: ["refused"], "every registered job refused as a copy",
      ["tests.test_guards.TestMatrixCopyRegistration"]),
+    (emboss, "registration_errors", lambda _drawing: [], "a mirrored design cut to marks printed the other way round",
+     ["tests.test_guards.TestEmbossGuards"]),
+    (emboss, "registration_errors", lambda _drawing: ["refused"], "every registered design refused as mirrored",
+     ["tests.test_guards.TestEmbossGuards"]),
+    (insets, "MAX_RINGS", 1, "every emboss fill has too many lines", ["tests.test_guards.TestEmbossGuards"]),
+    (nest_job, "registration_errors", lambda _layout: [], "a nested job that scans marks is cut",
+     ["tests.test_guards.TestNestJobRegistration"]),
+    (nest_job, "registration_errors", lambda _layout: ["refused"], "every registered job refused as nested",
+     ["tests.test_guards.TestNestJobRegistration"]),
     (editor_model, "unsaveable", lambda *a: "", "every project written, whether it opens again or not",
      ["tests.test_guards.TestUnopenableProjectGuard"]),
     (editor_model, "unsaveable", lambda *a: "refused", "every project refused",
@@ -466,6 +475,19 @@ CASES += (
      ["tests.test_guards.TestSketchFillDensity"]),
     (sketch, "_work", lambda *a: math.inf, "every sketch fill is refused",
      ["tests.test_guards.TestSketchFillDensity"]),
+    (sketch, "MAX_LINES", math.inf, "a sketch fill of any number of dashes is worked out",
+     ["tests.test_guards.TestSketchFillDensity"]),
+    (sketch, "MAX_WAVE_POINTS", math.inf, "waves of any density are worked out",
+     ["tests.test_guards.TestSketchFillDensity"]),
+    (sketch, "MAX_WAVE_POINTS", 0, "every fill of waves is refused", ["tests.test_guards.TestSketchFillDensity"]),
+    (insets, "MAX_RINGS", math.inf, "any number of concentric lines is worked out",
+     ["tests.test_guards.TestSketchFillDensity"]),
+    (sketch_edge, "problem", lambda *a: "", "an edge's dots may overlap",
+     ["tests.test_guards.TestSketchEdgeDensity"]),
+    (sketch_edge, "problem", lambda *a: sketch_edge.OVERLAP, "edge dots of any size are refused",
+     ["tests.test_guards.TestSketchEdgeDensity"]),
+    (sketch_edge, "MAX_DOTS", 0, "every dotted edge is refused", ["tests.test_guards.TestSketchEdgeDensity"]),
+    (sketch_edge, "MAX_POINTS", 0, "every hand-drawn edge is refused", ["tests.test_guards.TestSketchEdgeDensity"]),
     (stipple, "estimate", lambda *a: math.inf, "every stipple fill has too many dots",
      ["tests.test_guards.TestStippleDensity"]),
     (stipple, "MAX_DOTS", math.inf, "a stipple fill of any density is worked out",

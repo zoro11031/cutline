@@ -16,7 +16,9 @@ from .design_tools import (ALIGNMENT_ROWS, CLICK_PATH_TOOLS, COMMAND_ICONS, DRAW
                            HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, RotationHandle, constrain_angle, contextual_hint, radius_at, radius_handle,
                            rotation_handle, scale_from_corner, segment_measurement, stretch_factor)
 from .desktop_help import CONTROL_HELP, DESIGN_HELP, GLOSSARY_TITLE, LAYER_HELP
-from . import gtk_regmarks, gtk_rhinestone, gtk_stencilcraft, gtk_text_runs, open_designs, sketch, stipple, text_runs
+from . import gtk_emboss
+from . import gtk_regmarks, gtk_rhinestone, gtk_stencilcraft, gtk_text_runs, open_designs, sketch, stipple, text_box, text_runs
+from . import sketch_edge
 from . import warp
 from .open_designs import Document, OpenDesigns, document_field
 from .editor_canvas import DesignCanvas, draw_icon
@@ -39,7 +41,6 @@ class Drag:
     scale: float
     indices: tuple[int, ...] = ()
     points: list | None = None
-    vertex: tuple[int, int] | None = None
     node: tuple[path_edit.Nodes, str, int, int | None] | None = None
     start_pan: tuple[float, float] | None = None
     rotation: RotationHandle | None = None
@@ -70,6 +71,19 @@ def design_icon_button(tool, *, toggle=False, size=36, icon_size=20):
     button.set_size_request(size, size)
     set_tool_button_icon(button, tool, icon_size=icon_size)
     return button
+
+
+def show_choice(picker, choices, values):
+    """Selects the one value the selected objects share, or an added "Mixed" entry. GTK 4.24
+    keeps the old choice when a DropDown is set to INVALID_LIST_POSITION; 4.14 cleared it."""
+    names, count = picker.get_model(), len(choices)
+    shared = next(iter(values)) if len(values) == 1 else None
+    if shared in choices:
+        picker.set_selected(tuple(choices).index(shared))
+        names.splice(count, names.get_n_items() - count, [])
+    else:
+        names.splice(count, names.get_n_items() - count, ['Mixed' if values else ''])
+        picker.set_selected(count)
 
 
 def tool_image(tool, size=20):
@@ -466,6 +480,7 @@ class DesignWorkspace:
             ('offset', 'Offset', self.offset_panel, True, None),
             ('warp', 'Warp', self.warp_panel, True, None),
             ('rhinestone', 'Rhinestones', lambda inspector: gtk_rhinestone.build(self, inspector), True, 'Stones'),
+            ('emboss', 'Emboss', lambda inspector: gtk_emboss.build(self, inspector), True, None),
             ('trace', 'Trace', self.trace_panel, True, None),
             ('nesting', 'Nest', self.nesting_panel, True, None),
         )
@@ -513,7 +528,7 @@ class DesignWorkspace:
         self._design_tab = 'properties'   # the tab Send goes back to when it is left
         self.dock_top.connect('notify::page', lambda *_: self._top_changed())
         self.dock_tabs.connect('switch-page', lambda *_: self.canvas.queue_draw())
-        self.dock_tabs.connect('notify::page', lambda *_: gtk_rhinestone.refresh(self))
+        self.dock_tabs.connect('notify::page', lambda *_: (gtk_rhinestone.refresh(self), gtk_emboss.refresh(self)))
         self._user_split = self._ui_state['sidebar_split_user']
         default_pos = round(600 * self._ui_state['properties_ratio']) if self._user_split else 340
         self.property_position = default_pos
@@ -673,6 +688,7 @@ class DesignWorkspace:
                                                self.dock.measure(Gtk.Orientation.HORIZONTAL, -1)[1]), -1)
             self.dock_tabs.set_visible(not sending)
             gtk_rhinestone.refresh(self)
+            gtk_emboss.refresh(self)
             if not sending:
                 self.dock.set_size_request(self._saved_sidebar_width, -1)
             if self.on_send_toggled is not None:
@@ -769,6 +785,7 @@ class DesignWorkspace:
         if key in self.panel_tabs:
             self.dock_tabs.select(key)
             gtk_rhinestone.refresh(self)
+            gtk_emboss.refresh(self)
             self.canvas.queue_draw()
             return
         if key == 'properties':
@@ -2155,6 +2172,7 @@ class DesignWorkspace:
         command(effect, 'Offset…', 'offset', self.offset_selection)
         command(effect, 'Warp…', 'warp', lambda: self.open_panel('warp'))
         command(effect, 'Rhinestones…', 'rhinestone', lambda: self.open_panel('rhinestone'))
+        command(effect, 'Emboss…', 'emboss', lambda: self.open_panel('emboss'))
         command(effect, 'Trace…', 'trace-window', lambda: self.open_panel('trace'))
         command(effect, 'Trace and Bleed…', 'trace-sticker', self.trace_sticker)
         command(effect, 'Image Effects', 'image-effects', lambda: self.open_panel('effects'))
@@ -2247,6 +2265,7 @@ class DesignWorkspace:
             PaletteCommand('Open Offset', 'Panel', lambda: self.open_panel('offset'), '', 'outline inset contour'),
             PaletteCommand('Open Warp', 'Panel', lambda: self.open_panel('warp'), '', 'arc arch bulge wave bend text'),
             PaletteCommand('Open Rhinestones', 'Panel', lambda: self.open_panel('rhinestone'), '', 'stones gems hotfix template'),
+            PaletteCommand('Open Emboss', 'Panel', lambda: self.open_panel('emboss'), '', 'deboss score press mirror'),
             PaletteCommand('Open Replicate', 'Panel', lambda: self.open_panel('replicate'), '', 'grid copy mirror fill'),
             PaletteCommand('Open Path Operations', 'Panel', lambda: self.open_panel('modify'), '', 'weld subtract boolean'),
             PaletteCommand('Open Trace', 'Panel', lambda: self.open_panel('trace'), '', 'image sticker vectorize'),
@@ -2814,12 +2833,16 @@ class DesignWorkspace:
                                          self.warp_amount.get_value()), {}
         if key == 'rhinestone':
             return gtk_rhinestone.call(self)
+        if key == 'emboss':
+            return gtk_emboss.call(self)
         if key == 'nesting':
             return transforms.nest_selection, (
                 list(transforms.NEST_AREAS)[self.nest_area.get_selected()],
                 transforms.cut_area(self.project, self.cutter)), {
                 'padding': self.nest_padding.get_value(),
-                'rotations': list(transforms.NEST_ROTATIONS)[self.nest_rotations.get_selected()]}
+                'rotations': list(transforms.NEST_ROTATIONS)[self.nest_rotations.get_selected()],
+                'interlock': self.nest_interlock.get_active(),
+                'page': (self.project.width, self.project.height), 'layers': self.project.layers}
         if key == 'replicate':
             return self.replicate_call(self.replicate_methods[self.replicate_method.get_selected()])
         return None
@@ -2844,12 +2867,13 @@ class DesignWorkspace:
             'rotate': self.path_rotate.get_active()}
 
     def preview_state(self):
-        """What the docked Offset, Warp, Rhinestones, Replicate or Nest panel would run now, or None."""
+        """What the docked Offset, Warp, Rhinestones, Emboss, Replicate or Nest panel would run now, or None."""
         key = self.dock_tabs.current_key()
-        if key not in ('offset', 'warp', 'replicate', 'nesting', 'rhinestone') or key not in self.shown_panels():
+        if key not in ('offset', 'warp', 'replicate', 'nesting', 'rhinestone', 'emboss') or key not in self.shown_panels():
             return None
         check = {'offset': self.offset_preview, 'warp': self.warp_preview, 'replicate': self.replicate_preview,
-                 'nesting': self.nest_preview, 'rhinestone': self.stone_preview}[key]
+                 'nesting': self.nest_preview, 'rhinestone': self.stone_preview,
+                 'emboss': self.emboss_preview}[key]
         selection = tuple(self.selected_indices())
         if not (check and check.get_active() and selection):
             return None
@@ -2862,7 +2886,7 @@ class DesignWorkspace:
         self._preview_armed = self.project.shapes
 
     def preview(self):
-        """The shapes the active Offset, Warp, Rhinestones, Replicate or Nest tab would add or
+        """The shapes the active Offset, Warp, Rhinestones, Emboss, Replicate or Nest tab would add or
         move, drawn dashed on the canvas. Never part of the project."""
         state = self.preview_state()
         if state is None:
@@ -2982,8 +3006,11 @@ class DesignWorkspace:
         self.nest_rotations.set_selected(list(transforms.NEST_ROTATIONS).index(4))
         inspector.append(self.nest_rotations)
         self.nest_padding = self.spin(inspector, 'Padding (mm)', 0, 50, 1, step=0.5)
+        self.nest_interlock = Gtk.CheckButton(label=transforms.INTERLOCK_LABEL, tooltip_text=transforms.INTERLOCK_TIP)
+        inspector.append(self.nest_interlock)
         self.nest_button = self.button(inspector, 'Nest', lambda *_: self.nest_selection())
-        self.nest_preview = self.preview_check(inspector, (self.nest_area, self.nest_rotations, self.nest_padding))
+        self.nest_preview = self.preview_check(inspector, (self.nest_area, self.nest_rotations, self.nest_padding,
+                                                            self.nest_interlock))
 
     def nest_selection(self):
         function, args, kwargs = self.operation_call('nesting')
@@ -3162,6 +3189,23 @@ class DesignWorkspace:
         self.sketch_outline.set_tooltip_text(DESIGN_HELP['sketch_outline'])
         self.sketch_outline.connect('toggled', lambda *_: self.change_sketch())
         inspector.append(self.sketch_outline)
+        self.edge_check = Gtk.CheckButton(label='Sketch edge', margin_top=6)
+        self.edge_check.set_tooltip_text(DESIGN_HELP['sketch_edge'])
+        self.edge_check.connect('toggled', lambda *_: self.change_edge())
+        inspector.append(self.edge_check)
+        self.edge_pattern_row = Gtk.Box(spacing=6)
+        self.edge_pattern_row.append(Gtk.Label(label='Edge pattern', xalign=0, hexpand=True))
+        self.edge_pattern = Gtk.DropDown.new_from_strings(list(sketch_edge.PATTERNS.values()))
+        self.edge_pattern.update_property([Gtk.AccessibleProperty.LABEL], ['Sketch edge pattern'])
+        self.edge_pattern.connect('notify::selected', lambda *_: self.change_edge())
+        self.edge_pattern_row.append(self.edge_pattern)
+        inspector.append(self.edge_pattern_row)
+        self.edge_strokes = self.spin(inspector, 'Strokes', *sketch_edge.STROKES, sketch_edge.DEFAULT[1], step=1, digits=0)
+        self.edge_wander = self.spin(inspector, 'Wander (mm)', *sketch_edge.WANDER_MM, sketch_edge.DEFAULT[2])
+        self.edge_spacing = self.spin(inspector, 'Dot spacing (mm)', *sketch_edge.SPACING_MM, sketch_edge.DOT_DEFAULT[1], step=0.5)
+        self.edge_size = self.spin(inspector, 'Dot size (mm)', *stipple.SIZE_MM, sketch_edge.DOT_DEFAULT[2])
+        for spin in (self.edge_strokes, self.edge_wander, self.edge_spacing, self.edge_size):
+            spin.connect('value-changed', lambda *_: self.change_edge())
         self.heading(inspector, 'Line Style')
         self.line_style = Gtk.DropDown.new_from_strings(list(editor_model.LINE_STYLES.values()))
         self.line_style.set_tooltip_text('Cuts as separate dashes.')
@@ -3170,6 +3214,12 @@ class DesignWorkspace:
         self.line_width = self.spin(inspector, 'Line Width (mm)', 0, 5, 0)
         self.line_width.set_tooltip_text('0 for hairline.')
         self.line_width.connect('value-changed', self.change_field, 'line_width_mm')
+        self.line_corner = self.line_choice(inspector, 'Corners', editor_model.LINE_CORNERS, 'line_corner')
+        self.line_cap = self.line_choice(inspector, 'Ends', editor_model.LINE_CAPS, 'line_cap')
+        self.print_line = Gtk.CheckButton(label='Print line')
+        self.print_line.set_tooltip_text(DESIGN_HELP['print_line'])
+        self.print_line.connect('toggled', self.change_print_line)
+        inspector.append(self.print_line)
         self.heading(inspector, 'Object Action')
         self.action = Gtk.DropDown.new_from_strings([ACTION_LABELS[a] for a in ACTIONS])
         self.action.connect('notify::selected', self.change_action)
@@ -3271,6 +3321,25 @@ class DesignWorkspace:
         if shapes != self.project.shapes:
             self.commit(shapes, indices)
 
+    def change_edge(self):
+        if self.loading:
+            return
+        indices = self.selected_indices()
+        if not indices or self.refuse_locked(indices):
+            self.select_shape()
+            return
+        value = sketch_edge.make(tuple(sketch_edge.PATTERNS)[self.edge_pattern.get_selected()], self.edge_strokes.get_value(),
+                           self.edge_wander.get_value(), self.edge_spacing.get_value(),
+                           self.edge_size.get_value()) if self.edge_check.get_active() else ()
+        try:
+            shapes = editor_model.set_edge(self.project.shapes, indices, value)
+        except ValueError as error:
+            self.select_shape()
+            self.show_message(str(error), level='warning')
+            return
+        if shapes != self.project.shapes:
+            self.commit(shapes, indices)
+
     def change_shadow(self):
         if self.loading:
             return
@@ -3293,6 +3362,30 @@ class DesignWorkspace:
         choices = tuple(editor_model.LINE_STYLES)
         if index < len(choices):
             self.change_properties(line_style=choices[index])
+
+    def line_choice(self, inspector, label, choices, field):
+        def changed(picker, *_args):
+            if picker.get_selected() < len(choices):
+                self.change_properties(**{field: tuple(choices)[picker.get_selected()]})
+
+        row = Gtk.Box(spacing=6)
+        row.append(Gtk.Label(label=label, xalign=0, hexpand=True))
+        picker = Gtk.DropDown.new_from_strings(list(choices.values()))
+        picker.update_property([Gtk.AccessibleProperty.LABEL], [label])
+        picker.set_tooltip_text(DESIGN_HELP[field])
+        picker.connect('notify::selected', changed)
+        row.append(picker)
+        inspector.append(row)
+        return picker
+
+    def change_print_line(self, check):
+        indices = self.selected_indices()
+        if self.loading or not indices:
+            return
+        if self.refuse_locked(indices):
+            self.select_shape()
+            return
+        self.commit(editor_model.set_print_line(self.project.shapes, indices, check.get_active()), indices)
 
     @staticmethod
     def button(parent, label, handler, start=False):
@@ -3937,10 +4030,13 @@ class DesignWorkspace:
             if rgba.parse(entry.get_text() or '#313945'):
                 picker.set_rgba(rgba)
         self.color_edits.clear()
-        styles = {shapes[index].line_style for index in indices}
-        self.line_style.set_sensitive(bool(indices))
-        self.line_style.set_selected(tuple(editor_model.LINE_STYLES).index(styles.pop()) if len(styles) == 1
-                                     else Gtk.INVALID_LIST_POSITION)
+        for name, choices in (('line_style', editor_model.LINE_STYLES), ('line_corner', editor_model.LINE_CORNERS),
+                              ('line_cap', editor_model.LINE_CAPS)):
+            picker, values = getattr(self, name), {getattr(shapes[index], name) for index in indices}
+            picker.set_sensitive(bool(indices))
+            show_choice(picker, tuple(choices), values)
+        self.print_line.set_sensitive(bool(indices))
+        self.print_line.set_active(bool(indices) and all(shapes[index].print_line for index in indices))
         self.line_width.set_sensitive(bool(indices))
         self.line_width.set_value(obj.line_width_mm if obj else 0)
         kind = 'pattern' if obj and obj.pattern else 'gradient' if obj and obj.gradient else 'color'
@@ -3961,19 +4057,28 @@ class DesignWorkspace:
         self.sketch_check.set_active(bool(sketched))
         self.sketch_check.set_sensitive(any(editor_model.sketchable(shapes[i]) for i in indices))
         kind = sketch.pattern(sketched or sketch.DEFAULT)
-        dotted = kind == stipple.KIND
-        spacing, angle = (sketch.DEFAULT if dotted or not sketched else sketched)[:2]
-        density, size = (sketched if dotted else stipple.DEFAULT)[1:3]
+        spacing, angle, density, size = sketch.settings(sketched or sketch.DEFAULT)
         self.sketch_spacing.set_value(spacing)
         self.sketch_angle.set_value(angle)
         self.stipple_density.set_value(density)
         self.stipple_size.set_value(size)
         self.sketch_pattern.set_selected(tuple(sketch.PATTERNS).index(kind))
         self.sketch_outline.set_active(not sketched or sketched[3])
-        for row, used in ((self.sketch_pattern_row, True), (self.sketch_spacing.get_parent(), not dotted),
-                          (self.sketch_angle.get_parent(), not dotted), (self.stipple_density.get_parent(), dotted),
-                          (self.stipple_size.get_parent(), dotted), (self.sketch_outline, True)):
-            row.set_visible(bool(sketched) and used)
+        self.sketch_pattern_row.set_visible(bool(sketched))
+        self.sketch_outline.set_visible(bool(sketched) and not any(shapes[i].edge for i in indices))
+        for spin, used in zip((self.sketch_spacing, self.sketch_angle, self.stipple_density, self.stipple_size),
+                              sketch.fields(kind)):
+            spin.get_parent().set_visible(bool(sketched) and used)
+        edge = editor_model.selected_edge(shapes, indices)
+        self.edge_check.set_active(bool(edge))
+        self.edge_check.set_sensitive(any(editor_model.edgeable(shapes[i]) for i in indices))
+        kind = (edge or sketch_edge.DEFAULT)[0]
+        self.edge_pattern.set_selected(tuple(sketch_edge.PATTERNS).index(kind))
+        self.edge_pattern_row.set_visible(bool(edge))
+        for spin, value, used in zip((self.edge_strokes, self.edge_wander, self.edge_spacing, self.edge_size),
+                                     sketch_edge.settings(edge or sketch_edge.DEFAULT), sketch_edge.fields(kind)):
+            spin.set_value(value)
+            spin.get_parent().set_visible(bool(edge) and used)
         shadow = obj.shadow if obj else ()
         self.shadow_check.set_active(bool(shadow))
         x, y, color, opacity = shadow or editor_model.SHADOW_DEFAULT
@@ -3988,16 +4093,12 @@ class DesignWorkspace:
                     self.shadow_opacity.get_parent()):
             row.set_visible(bool(shadow))
         self.action.set_sensitive(bool(indices))
-        object_actions = {shapes[index].action for index in indices}
-        self.action.set_selected(ACTIONS.index(object_actions.pop()) if len(object_actions) == 1
-                                 else Gtk.INVALID_LIST_POSITION)
+        show_choice(self.action, ACTIONS, {shapes[index].action for index in indices})
         layers = editor_model.layer_list(self.project)
         self.object_layers = tuple(layer.name for layer in layers)
         self.object_layer_names.splice(0, self.object_layer_names.get_n_items(), list(self.object_layers))
         on = {editor_model.layer_of(self.project, shapes[index], layers) for index in indices}
-        self.object_layer.set_selected(self.object_layers.index(next(iter(on)))
-                                       if len(on) == 1 and next(iter(on)) in self.object_layers
-                                       else Gtk.INVALID_LIST_POSITION)
+        show_choice(self.object_layer, self.object_layers, on)
         self.object_layer.set_sensitive(bool(indices))
         self.rename_button.set_sensitive(len(indices) == 1)
         self.lock_button.set_sensitive(bool(indices))
@@ -4026,6 +4127,7 @@ class DesignWorkspace:
         for widget in (self.preset_button, self.direction_button, self.nest_button, self.warp_button):
             widget.set_sensitive(bool(indices))
         gtk_rhinestone.refresh(self)
+        gtk_emboss.refresh(self)
         self.path_button.set_sensitive(len(indices) >= 2)
         can_group = (len(indices) >= 2 and
                      (shapes[indices[0]].group is None or len({shapes[i].group for i in indices}) > 1))
@@ -4364,8 +4466,8 @@ class DesignWorkspace:
             return
         shape = self.project.shapes[source]
         self.change_properties(action=shape.action, stroke=shape.stroke, fill=shape.fill,
-                               line_style=shape.line_style, line_width_mm=shape.line_width_mm,
-                               holder=shape.holder, sketch=shape.sketch)
+                               holder=shape.holder, sketch=shape.sketch, edge=shape.edge,
+                               **editor_model.line_look(shape))
 
     def knife_slice(self, start, end):
         shapes = self.project.shapes
@@ -4441,6 +4543,7 @@ class DesignWorkspace:
         self.canvas.grab_focus()
         self.selected_node = None
         self.polygon.clear()
+        gtk_rhinestone.stop(self)
         self.cancel_drag()
         self.measurement = None
         self.measure_options.set_visible(self.active_tool == 'Measure')
@@ -4484,7 +4587,7 @@ class DesignWorkspace:
         return None
 
     def pick_polygon_point(self, gesture, presses, x, y):
-        if self.space_pan:
+        if self.space_pan or gtk_rhinestone.pressed(self, presses, x, y):
             return
         if self.active_tool == 'Select':
             if presses == 2:
@@ -4496,7 +4599,7 @@ class DesignWorkspace:
                         self.cancel_drag()
                         self.set_selection((index,))
                         self.text_dialog()
-                    elif path_edit.editable(shape) or shape.kind in editor_model.POINT_EDIT_KINDS:
+                    elif path_edit.editable(shape):
                         self.cancel_drag()
                         self.set_selection((index,))
                         self.tool.set_selected(self.tools.index('Point Edit'))
@@ -4560,6 +4663,8 @@ class DesignWorkspace:
         mode = 'Hand' if self.space_pan else self.active_tool
         if self.tracing_area:
             self.drag = Drag('trace-area', x, y, scale)
+            return
+        if gtk_rhinestone.takes(self, raw_x, raw_y):       # pick_polygon_point places it
             return
         if self.begin_guide(raw_x, raw_y, x, y, scale, mode):
             return
@@ -4637,6 +4742,13 @@ class DesignWorkspace:
             self.drag = Drag('radius', x, y, scale, indices)
             self.canvas.set_cursor_from_name('grabbing')
             return
+        wrap = text_box.wrap_handle(self.project.shapes, indices, scale) if mode in HANDLE_SCALE_MODES else None
+        if wrap and math.dist(wrap.point, (x, y)) <= 8 / scale:
+            if self.refuse_locked(indices):
+                return
+            self.drag = Drag('wrap', x, y, scale, indices)
+            self.canvas.set_cursor_from_name('grabbing')
+            return
         if scale_anchor is not None:
             if self.refuse_locked(indices):
                 return
@@ -4705,16 +4817,10 @@ class DesignWorkspace:
                     self.drag = Drag('node', x, y, scale, indices, node=(added, 'point', point, None))
                     self.canvas.queue_draw()
                     return
-            elif editor_model.shown(self.project, shape) and shape.kind in editor_model.POINT_EDIT_KINDS:
-                distance, vertex = editor_model.nearest_vertex(shape, position)
-                if distance <= 7 / scale:
-                    self.drag = Drag('point', x, y, scale, indices, vertex=vertex)
-                    return
         self.selected_node = None
         for index in reversed(range(len(self.project.shapes))):
             shape = self.project.shapes[index]
-            editable = path_edit.editable(shape) or shape.kind in editor_model.POINT_EDIT_KINDS
-            if editor_model.shown(self.project, shape) and editable and editor_model.hit(shape, position, 5 / scale):
+            if editor_model.shown(self.project, shape) and path_edit.editable(shape) and editor_model.hit(shape, position, 5 / scale):
                 self.set_selection((index,))
                 break
         self.refresh_tool_hint()
@@ -4832,19 +4938,6 @@ class DesignWorkspace:
                     self.show_message(str(error), level='warning')
             else:
                 self.draft = replace(base, shapes=base.shapes[:index] + (edited,) + base.shapes[index + 1:])
-        elif drag.mode == 'point':
-            index = drag.indices[0]
-            shape = base.shapes[index]
-            contour, vertex = drag.vertex
-            px, py = shape.paths()[contour].points[vertex]
-            position = self.grid_point(px + dx / drag.scale, py + dy / drag.scale)
-            try:
-                edited = editor_model.move_vertex(shape, drag.vertex, position)
-            except ValueError:
-                self.draft = None
-            else:
-                shapes = base.shapes[:index] + (edited,) + base.shapes[index+1:]
-                self.draft = replace(base, shapes=shapes)
         elif drag.mode == 'rotate':
             state = gesture.get_current_event_state() if gesture is not None else Gdk.ModifierType(0)
             snap = bool(state & Gdk.ModifierType.SHIFT_MASK)
@@ -4874,6 +4967,14 @@ class DesignWorkspace:
             shapes = list(base.shapes)
             shapes[index] = replace(shapes[index], radius=radius_at(shapes[index], (x, y)))
             self.draft = replace(base, shapes=tuple(shapes))
+        elif drag.mode == 'wrap':
+            index = drag.indices[0]
+            try:
+                wrapped = text_box.dragged(base.shapes[index], (drag.x, drag.y), (x, y))
+            except ValueError:
+                self.draft = None
+            else:
+                self.draft = replace(base, shapes=(*base.shapes[:index], wrapped, *base.shapes[index + 1:]))
         elif drag.mode == 'scale':
             factor = scale_from_corner((drag.x, drag.y), (x, y), drag.scale_anchor)
             try:
@@ -4980,7 +5081,7 @@ class DesignWorkspace:
 
     def drop_drag(self):
         """Forget the drag in progress and its draft."""
-        if self.drag and self.drag.mode in ('rotate', 'scale', 'stretch', 'radius', 'center'):
+        if self.drag and self.drag.mode in ('rotate', 'scale', 'stretch', 'radius', 'wrap', 'center'):
             self.refresh_cursor()
         self.drag = self.draft = self.marquee = self.knife = None
         self.eraser_stroke = []
@@ -5121,9 +5222,8 @@ class DesignWorkspace:
                 return True
             try:
                 if delete:
-                    outline = path_edit.delete_point(outline, current)
-                    edited = path_edit.to_shape(outline, shape)
-                    current = max(0, current - 1)
+                    edited = path_edit.to_shape(path_edit.delete_point(outline, current), shape)
+                    current = path_edit.after_delete(outline, current)
                 else:
                     dx, dy = arrows[key]
                     step = self.grid_spacing.get_value() if self.snap.get_active() else 1
@@ -5149,6 +5249,8 @@ class DesignWorkspace:
         indices = self.selected_indices()
         arrows = {Gdk.KEY_Left: (-1, 0), Gdk.KEY_Right: (1, 0),
                   Gdk.KEY_Up: (0, -1), Gdk.KEY_Down: (0, 1)}
+        if key == Gdk.KEY_Escape and gtk_rhinestone.stop(self):
+            return True
         if key == Gdk.KEY_Escape:
             in_progress = bool(self.drag is not None or self.polygon)
             self.cancel_drag()

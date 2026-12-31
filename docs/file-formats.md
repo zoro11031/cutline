@@ -174,8 +174,10 @@ Cutline cuts. Line color, width and fill carry over, Cut and None become cut
 on or off per line color, hidden objects and layers stay out, and a no-cut
 layer's objects go uncut. Score lines go with cutting off, in a line color no
 other object uses, and the export names that color so the scoring action can be
-chosen in Studio's Send (see [Score lines](#score-lines-2026-12-24)). A line
-color both cut and not cut, objects
+chosen in Studio's Send (see [Score lines](#score-lines-2026-12-24)). An outline
+that a sketch or stipple fill leaves out goes uncut. An uncut object with no line
+color gets an unused one when a cut object needs black, and the export says so. A
+line color set on both cut and uncut objects, objects
 above or left of the page, and mats other than the CAMEO 12×12 and 12×24 are
 refused by name. Placed images go in stacking order, turned and flipped, with
 their image effects applied. One with a cut outline goes as Cutline prints it: a
@@ -705,10 +707,10 @@ warning.
 | Cutline | StencilCraft |
 |---|---|
 | Page size | board |
-| Rectangles, lines, compound paths, text outlines, traced outlines | straight lines |
+| Rectangles, lines, straight compound paths, text outlines, traced outlines | straight lines |
 | Rounded rectangles | lines and exact quarter-circle cubics |
 | Ellipses | four cubic arcs (within 0.03 % of the radius) |
-| Paths with curves | their own cubics; rotation and flips carried exactly |
+| Paths and compound paths with curves | their own cubics; rotation and flips carried exactly |
 | Layers, their order, visibility and locks | layers |
 | Each layer's Cut objects, Score lines | a cut operation, a score operation; a layer whose Cut is off writes them hidden, and its objects open again with their actions (only those Cutline hid: an object in a hidden operation of the document's own stays None) |
 | Passes override | the operation's passes |
@@ -731,10 +733,15 @@ text (see Text).
 StencilCraft has no field for Page Setup's registration marks (its only
 registration setting prints its own sheet, 12 mm larger than the board on every
 side; see Registration marks), line styles, shadows or the cutting mat, and
-sketch fills are saved as their outlines only. They are not written, and the save's notes name each one (Save As in both windows,
+sketch fills and edges are saved as their outlines only, set not to cut when the fill or edge leaves the outline out. They are not written, and the save's notes name each one (Save As in both windows,
 `cutline export`); a dashed or dotted line is written solid.
 
 ### Round trips
+
+An object reshaped in Design (warped, sliced, converted to a path, or split by
+Tile Design's cut files) keeps how it is cut, such as kiss cut, and its
+operation's settings. Tile Design's Print & Cut file cannot hold them, and its
+window says so.
 
 A StencilCraft document opened in Design and saved again keeps its shapes and
 settings: each shape's own path (exact curves, hidden contours, text) is written back

@@ -9,11 +9,14 @@ from the paper edge.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import itertools
+import json
 from pathlib import Path
 import shutil
 import tempfile
 
-from . import actions, editor_model, geometry, graphtec, job, regmarks, sticker_print, template, tiling, toolpath
+from . import (actions, editor_model, emboss, geometry, graphtec, job, regmarks, stencilcraft, sticker_print,
+               template, tiling, toolpath)
 from .geometry import Rect
 
 MAX_SHEETS = 100
@@ -121,27 +124,35 @@ def content_areas(width, height, marks, margin):
             Rect(left, edge[1], right - left, height - edge[1] - edge[3]))
 
 
-def _printed_rings(shape):
-    """The outlines a printed object covers, its shadow included."""
-    rings = [path.points for path in shape.paths()] or [shape.frame().points]
-    if shape.shadow:
-        dx, dy = shape.shadow[:2]
-        rings += [tuple((x + dx, y + dy) for x, y in ring) for ring in rings]
-    return rings
+def _printed_parts(shape):
+    """What a printed object covers, as (rings, spare mm around them): the object, its shadow, and each
+    piece of its line."""
+    parts = []
+    if sticker_print.prints_fill(shape):
+        bleed = shape.sticker.bleed_mm if shape.sticker else 0
+        rings = [path.points for path in shape.paths()] or [shape.frame().points]
+        parts.append((rings, bleed))
+        if shape.shadow:
+            dx, dy = shape.shadow[:2]
+            parts.append(([tuple((x + dx, y + dy) for x, y in ring) for ring in rings], bleed))
+    if sticker_print.prints_line(shape):
+        parts += [(rings, 0) for rings in sticker_print.line_area(shape)]
+    return parts
 
 
-def _reaches(shape, rings, window):
+def _reaches(parts, window):
     """Whether a printed object has ink in this part of the design."""
-    grown = window.grown(shape.sticker.bleed_mm if shape.sticker else 0)
-    rect = (grown.x, grown.y, grown.x2, grown.y2)
-    for ring in rings:
-        if tiling._rects_touch(_box(ring), rect) and tiling._clip_polyline_runs([*ring, ring[0]], rect):
+    for rings, spare in parts:
+        grown = window.grown(spare)
+        rect = (grown.x, grown.y, grown.x2, grown.y2)
+        if any(tiling._rects_touch(_box(ring), rect) and tiling._clip_polyline_runs([*ring, ring[0]], rect)
+               for ring in rings):
             return True
-    # No outline crosses the window: it is all inside the object, or all outside.
-    middle = (grown.x + grown.w / 2, grown.y + grown.h / 2)
-    count = len(rings) // 2 if shape.shadow else len(rings)
-    return any(toolpath._inside(middle, [edge for ring in part for edge in toolpath._edges(tuple(ring), True)])
-               for part in (rings[:count], rings[count:]) if part)
+        # No outline crosses the window: it is all inside the object, or all outside.
+        middle = (grown.x + grown.w / 2, grown.y + grown.h / 2)
+        if toolpath._inside(middle, [edge for ring in rings for edge in toolpath._edges(tuple(ring), True)]):
+            return True
+    return False
 
 
 CUSTOM = "Custom"
@@ -205,28 +216,28 @@ def _uses_kerf(project):
 
 def _drawing(project, options):
     """The cut paths to split. A Print & Cut file holds Cut lines only, as Export Print & Cut's does."""
-    return replace(project, kerf=None).artwork("Cut" if options.registration else editor_model.ALL_ACTIONS)
+    return replace(project, kerf=None, mirrored=False).artwork("Cut" if options.registration else editor_model.ALL_ACTIONS)
 
 
 def plan(project, options):
     """How `project` splits, or ValueError saying what to change."""
     if problem := options.problem():
         raise ValueError(problem)
+    if options.registration and project.mirrored:
+        raise ValueError(emboss.MIRROR_WITH_MARKS)
     drawing = _drawing(project, options)
     if not drawing.paths:
         raise ValueError("Set a shape to Cut before tiling the design.")
-    printed = {number: _printed_rings(shape) for number, shape in enumerate(project.shapes)
+    printed = {number: _printed_parts(shape) for number, shape in enumerate(project.shapes)
                if options.registration and sticker_print.prints(shape) and editor_model.shown(project, shape)}
     if options.registration:
         for shape in editor_model.live_shapes(project.shapes, project.layers):
             if shape.visible and shape.sticker and shape.action == "Cut" and not shape.contours:
                 raise ValueError(f"Trace {shape.sticker.name} or set its action to None to print it without cutting.")
     boxes = [_box(path.points) for path in drawing.paths if path.points]
-    for number, rings in printed.items():
+    for rings, spare in itertools.chain.from_iterable(printed.values()):
         x0, y0, x1, y1 = _union([_box(ring) for ring in rings])
-        sticker = project.shapes[number].sticker
-        bleed = sticker.bleed_mm if sticker else 0
-        boxes.append((x0 - bleed, y0 - bleed, x1 + bleed, y1 + bleed))
+        boxes.append((x0 - spare, y0 - spare, x1 + spare, y1 + spare))
     x0, y0, x1, y1 = _union(boxes)
     area = Rect(x0, y0, x1 - x0, y1 - y0)
 
@@ -264,8 +275,7 @@ def plan(project, options):
             paths = tuple(replace(path, points=tuple((x + content.x, y + content.y) for x, y in path.points))
                           for whole, box in path_boxes if tiling._rects_touch(box, rect)
                           for path in tiling._clip_path_to_rect(whole, box, rect))
-            inked = tuple(number for number, rings in printed.items()
-                          if _reaches(project.shapes[number], rings, window))
+            inked = tuple(number for number, parts in printed.items() if _reaches(parts, window))
             if paths or inked:
                 sheets.append(Sheet(len(sheets) + 1, row, col, window, paths, inked))
     notes = []
@@ -274,6 +284,14 @@ def plan(project, options):
         notes.append("Score lines are left out of Print & Cut sheets.")
     if not options.registration and prints_anything(project):
         notes.append("Printed artwork is left out. Turn on registration marks to print it.")
+    if project.mirrored:
+        notes.append("Each sheet is mirrored when it is sent, to emboss from the back.")
+    if options.registration and (kinds := stencilcraft.other_cuts(project)):
+        notes.append(f"Print & Cut sheets do not keep which lines are {kinds}. Check the material and depth in Send "
+                     "before you cut, or turn off registration marks to keep it.")
+    if not options.registration:
+        notes += [f"The Cut Edge outline of {name} joins different StencilCraft cuts, so its sheets cut it as a "
+                  "plain Cut line. Check its material in Send before you cut." for name in _mixed_edges(project)]
     if _uses_kerf(project):
         notes.append("The design's kerf is not applied to tiled sheets.")
     return Plan(project, options, registration, marks, content, area, rows, cols, tuple(sheets), tuple(notes))
@@ -327,7 +345,7 @@ def overview(plan):
     printed = sorted({number for sheet in plan.sheets for number in sheet.printed})
     drawing = _drawing(plan.project, plan.options)
     return Scene(area.w + 2 * pad, area.h + 2 * pad,
-                 fills=tuple(_fill(shapes[number], dx, dy) for number in printed),
+                 fills=tuple(fill for number in printed for fill in _fills(shapes[number], dx, dy)),
                  paths=tuple(replace(path, points=tuple((x + dx, y + dy) for x, y in path.points))
                              for path in drawing.paths),
                  frames=tuple((moved(window), sheet.number) for window, sheet in zip(windows, plan.sheets)),
@@ -339,14 +357,20 @@ def sheet_scene(plan, sheet):
     dx, dy = plan.offset(sheet)
     window = Rect(plan.content.x, plan.content.y, sheet.window.w, sheet.window.h)
     return Scene(plan.options.width, plan.options.height,
-                 fills=tuple(_fill(plan.project.shapes[number], dx, dy) for number in sheet.printed),
+                 fills=tuple(fill for number in sheet.printed for fill in _fills(plan.project.shapes[number], dx, dy)),
                  paths=sheet.paths, frames=((window, 0),), marks=plan.marks)
 
 
-def _fill(shape, dx, dy):
-    rings = [path.points for path in shape.paths()] or [shape.frame().points]
-    return (tuple(tuple((x + dx, y + dy) for x, y in ring) for ring in rings),
-            "" if shape.sticker or shape.pattern else shape.fill)
+def _fills(shape, dx, dy):
+    """What an object prints, as Scene.fills holds it."""
+    def moved(rings):
+        return tuple(tuple((x + dx, y + dy) for x, y in ring) for ring in rings)
+
+    if sticker_print.prints_fill(shape):
+        yield (moved([path.points for path in shape.paths()] or [shape.frame().points]),
+               "" if shape.sticker or shape.pattern else shape.fill)
+    if sticker_print.prints_line(shape):
+        yield moved(ring for rings in sticker_print.line_area(shape) for ring in rings), sticker_print.line_color(shape)
 
 
 # Files -------------------------------------------------------------------------------------------
@@ -415,6 +439,22 @@ def _cropped(placed, window):
     return pixels, x + left / scale, y + top / scale, scale
 
 
+def _edge_cuts(project, layer, holder):
+    """{StencilCraft kind of cut and its settings: an object's `extra`} for what a Cut Edge outline joins."""
+    operations = json.loads(stencilcraft.kept_operations(project.extra) or '{"operations": []}')["operations"]
+    first = project.layers[0].name if project.layers else ""
+    return {stencilcraft.cut_settings(shape, operations): shape.extra
+            for shape in editor_model.live_shapes(project.shapes, project.layers)
+            if shape.visible and shape.action == "Cut" and shape.holder == holder
+            and (shape.layer.strip() or first) == layer}
+
+
+def _mixed_edges(project):
+    """The Cut Edge layers that join objects StencilCraft cuts in different ways."""
+    return [layer.name for layer in project.layers if layer.cut_edge
+            and any(len(_edge_cuts(project, layer.name, holder)) > 1 for holder in (None, *actions.HOLDER_SETTINGS))]
+
+
 def sheet_project(plan, sheet):
     """One sheet without marks as a design of its own. Objects wholly on the sheet stay as they
     are; one that crosses its edge becomes the lines that are on it. Layers keep their settings."""
@@ -427,14 +467,17 @@ def sheet_project(plan, sheet):
     window = sheet.window
     whole = {}
     for number in {path.shape for path in sheet.paths} - {None}:
-        x0, y0, x1, y1 = _union([_box(path.points) for path in live[number].paths()])
+        x0, y0, x1, y1 = _union([_box(path.points) for path in
+                                 (*live[number].paths(), *editor_model.sketch_lines(live[number]))])
         whole[number] = (window.x <= x0 and window.y <= y0 and x1 <= window.x2 and y1 <= window.y2
                          and (live[number].layer.strip() or first) not in edged)
     shapes, kept = [], set()
     for path in sheet.paths:
         if path.shape is None:   # the welded outline of a Cut Edge layer
-            shapes.append(replace(editor_model.shape_from_path(path), layer=path.layer[0],
-                                  holder=holders.get(path.layer[-1])))
+            holder = holders.get(path.layer[-1])
+            cuts = _edge_cuts(project, path.layer[0], holder)
+            shapes.append(replace(editor_model.shape_from_path(path), layer=path.layer[0], holder=holder,
+                                  extra=editor_model.reshaped_extra(*cuts.values()) if len(cuts) == 1 else ""))
             continue
         original = live[path.shape]
         if whole[path.shape]:
@@ -446,9 +489,11 @@ def sheet_project(plan, sheet):
                                       fill="", gradient=(), pattern=(), shadow=()))
             continue
         shapes.append(replace(editor_model.shape_from_path(path), fill="", layer=original.layer, stroke=original.stroke,
-                              action=original.action, holder=original.holder, name=original.name))
+                              action=original.action, holder=original.holder, name=original.name,
+                              extra=editor_model.reshaped_extra(original.extra)))
     layers = tuple(replace(layer, cut_edge=False) for layer in project.layers)
-    return editor_model.Project(plan.options.width, plan.options.height, tuple(shapes), None, project.mat, (), layers)
+    return editor_model.Project(plan.options.width, plan.options.height, tuple(shapes), None, project.mat, (), layers,
+                                extra=stencilcraft.kept_operations(project.extra), mirrored=project.mirrored)
 
 
 def _new_folder(parent, name):

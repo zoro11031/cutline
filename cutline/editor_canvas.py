@@ -9,7 +9,8 @@ import cairo
 
 from gi.repository import Adw, Gdk, Gtk
 
-from . import appearance, canvas_hud, editor_model, path_edit, perforation, sticker_print, sticker_trace
+from . import (appearance, canvas_hud, editor_model, path_edit, perforation, sticker_print, sticker_trace, text_box,
+               vector_regions)
 from .design_tools import (DRAWING_TOOLS, HANDLE_ROTATE_MODES, HANDLE_SCALE_MODES, PREVIEW_COLOR, TRANSFORM_MODES, TURN_RIGHT, UNSENT_OUTLINE_COLOR, grid_lines, radius_handle, ruler_scale,
                            rotation_handle, zoom_percent)
 
@@ -158,6 +159,10 @@ def draw_feed_arrow(cr, width, color, unit=1):
         cr.line_to(center + dx * unit, y * unit)
     cr.close_path()
     cr.fill()
+
+
+LINE_JOINS = {'corner': cairo.LINE_JOIN_MITER, 'round': cairo.LINE_JOIN_ROUND}
+LINE_ENDS = {'flat': cairo.LINE_CAP_BUTT, 'square': cairo.LINE_CAP_SQUARE, 'round': cairo.LINE_CAP_ROUND}
 
 
 class DesignCanvas(Gtk.DrawingArea):
@@ -431,7 +436,7 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.set_line_width(1.5 / scale)
             cr.set_dash([4 / scale, 3 / scale])
             for shape in preview:
-                for path in shape.paths():
+                for path in editor_model.preview_paths(shape):
                     if path.points:
                         cr.move_to(*path.points[0])
                         for point in path.points[1:]:
@@ -482,6 +487,23 @@ class DesignCanvas(Gtk.DrawingArea):
                 cr.set_source_rgb(0.75, 0.12, 0.18)
                 cr.set_line_width(1.2 / scale)
                 cr.stroke()
+            wrap = text_box.wrap_handle(project.shapes, indices, scale) if mode in HANDLE_SCALE_MODES else None
+            if wrap:
+                if wrap.frame:
+                    for corner in wrap.frame:
+                        cr.line_to(*corner)
+                    cr.close_path()
+                    cr.set_source_rgb(*_rgb(text_box.COLOR))
+                    cr.set_line_width(1.2 / scale)
+                    cr.set_dash((4 / scale, 3 / scale))
+                    cr.stroke()
+                    cr.set_dash(())
+                cr.arc(*wrap.point, 5 / scale, 0, 2 * math.pi)
+                cr.set_source_rgb(*_rgb(text_box.COLOR))
+                cr.fill_preserve()
+                cr.set_source_rgb(1, 1, 1)
+                cr.set_line_width(1.2 / scale)
+                cr.stroke()
         if point_edit:
             shape = project.shapes[indices[0]]
             if path_edit.editable(shape):
@@ -489,9 +511,6 @@ class DesignCanvas(Gtk.DrawingArea):
                 drag = editor.drag
                 chosen = drag.node[2] if drag and drag.node else editor.active_node(shape)
                 self.draw_nodes(cr, outline, chosen, scale)
-            elif editor_model.shown(project, shape) and shape.kind in editor_model.POINT_EDIT_KINDS:
-                for path in shape.paths():
-                    self.draw_vertices(cr, path.points, scale)
         if editor.rotation_center:
             rx, ry = editor.rotation_center
             cr.save()
@@ -631,6 +650,10 @@ class DesignCanvas(Gtk.DrawingArea):
             shape = draft.shapes[drag.indices[0]]
             text = canvas_hud.format_radius(shape.radius, unit)
             fallback = (origin_x + (shape.x + shape.radius) * scale, origin_y + shape.y * scale)
+        elif drag.mode == 'wrap' and drag.indices:
+            shape = draft.shapes[drag.indices[0]]
+            text = canvas_hud.format_box_width(shape.text.wrap_mm, unit)
+            fallback = (origin_x + (shape.x + shape.width) * scale, origin_y + shape.y * scale)
         elif drag.mode in DRAWING_TOOLS and len(draft.shapes) > len(base):
             box = editor_model.bounds((draft.shapes[-1],))
             text = canvas_hud.format_size(box.w, box.h, unit)
@@ -910,7 +933,7 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.transform(cairo.Matrix((rx - x) / image.get_width(), (ry - y) / image.get_width(),
                                       (bx - x) / image.get_height(), (by - y) / image.get_height(), x + dx, y + dy))
             cr.mask_surface(image, 0, 0)
-        elif sticker_print.prints(shape):
+        elif sticker_print.prints_fill(shape):
             cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
             for path in shape.paths():
                 cr.move_to(path.points[0][0] + dx, path.points[0][1] + dy)
@@ -949,12 +972,19 @@ class DesignCanvas(Gtk.DrawingArea):
             cr.restore()
         outline = cr.copy_path()
         cr.new_path()
-        color = _rgb(selected or shape.stroke or {1: '#b2323a', 2: '#244b9a'}.get(shape.holder, '#384552'))
+        printed = sticker_print.prints_line(shape)
+        color = _rgb(selected or (printed and sticker_print.line_color(shape)) or shape.stroke or {1: '#b2323a', 2: '#244b9a'}.get(shape.holder, '#384552'))
         cr.set_source_rgb(*color)
         line_width = shape.line_width_mm or (2 if selected else 1.25) / scale
         cr.set_line_width(line_width)
+        cr.save()
+        cr.set_line_join(LINE_JOINS[shape.line_corner])
+        cr.set_miter_limit(vector_regions.MITER_LIMIT)
+        marked = shape.action == 'Score' and not printed   # dashes on screen only
+        cr.set_line_cap(LINE_ENDS['flat' if marked and shape.line_style == 'solid' else shape.line_cap])
         dashes = perforation.pattern(shape.line_style)
-        if shape.sketch:
+        sketched = ()
+        if shape.sketch or shape.edge:
             try:
                 sketched = editor_model.sketch_lines(shape, wait=not dragging) or ()
             except ValueError:      # too dense: Send says so
@@ -965,18 +995,20 @@ class DesignCanvas(Gtk.DrawingArea):
                     cr.line_to(*point)
                 if path.closed:
                     cr.close_path()
-            if shape.action == 'Score':
+            if marked:
                 cr.set_dash([3 * line_width, 2 * line_width])
             cr.stroke()
             cr.set_dash([])
         cr.append_path(outline)
-        if not editor_model.outline_cut(shape) and not selected:
+        if shape.edge and sketched and not editor_model.outline_cut(shape):
+            cr.new_path()       # the edge stands in for it, selected or not
+        elif not editor_model.outline_cut(shape) and not selected:
             cr.set_source_rgb(*_rgb(UNSENT_OUTLINE_COLOR))
             cr.set_line_width(1 / scale)
             cr.set_dash([4 / scale, 3 / scale])
         elif dashes:
             cr.set_dash(list(dashes))   # millimeters, as cut
-        elif shape.action == 'Score':
+        elif marked:
             cr.set_dash([3 * line_width, 2 * line_width])
         cr.stroke()
-        cr.set_dash([])
+        cr.restore()

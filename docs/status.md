@@ -147,8 +147,12 @@ bytes are checked, but no cutter has done them yet:
   `cutline tile` draws are a guide for the eye. They have no filled square and
   their lines are 0.2 mm, under the 0.5 mm Cutline uses for printed marks, so
   do not register on them.
+- **Nest Job** and **Interlock shapes** (added 2026-12-24, never cut-tested):
+  about 35,000 random layouts were checked for overlaps, spacing, and the edge
+  of the area with a separate geometry library. No nested sheet has been cut.
 - **Matrix Copy** (added 2026-12-24, never cut-tested): every copy is decoded
-  and measured like any other path. No sheet of copies has been cut.
+  and measured like any other path. No sheet of copies has been cut, and the
+  prompt between sheets has been run only with a simulated cutter.
 - **Staged Passes**: checked by decoding the settings on each cut. Sequences
   of three or more stages and per-stage blade depth changes behind **Allow
   different blade depths (advanced)** have not been hardware-verified. The
@@ -231,11 +235,15 @@ bytes are checked, but no cutter has done them yet:
   into all three page-setup copies at the offsets read from ten Studio
   5.0.556.1 saves, and read back by Cutline's own reader. Studio has not yet
   opened a file with marks Cutline wrote.
-- **Sketch and stipple fills** (2026-12-24): the lines and dots, with and
-  without the outline, are checked in decoded jobs. None has been drawn or cut.
-- **Rhinestones** (2026-12-24): the number, diameter and spacing of the holes
-  are checked in decoded jobs. No template has been cut, and no hole size has
+- **Sketch and stipple fills and edges** (2026-12-24): the lines and dots, with
+  and without the outline, are checked in decoded jobs. None has been drawn or cut.
+- **Rhinestones** (2026-12-24): the number, diameter and spacing of the holes,
+  with one size and with a pattern of sizes, are checked in decoded jobs. No template has been cut, and no hole size has
   been tried with real stones.
+- **Emboss and Score & Emboss** (2026-12-24): the lines, the tool holders, and
+  scoring before pressing are checked in decoded jobs. The embossing tool is
+  sent the same commands as a pen. Nothing has been pressed, and no force or
+  speed for an embossing tool has been tried.
 - **Kerf** (2026-12-10): compensated outlines are checked in decoded jobs and,
   for StencilCraft documents, against StencilCraft's own outlines (within
   0.009 mm on straight-sided shapes). No compensated cut has been measured.

@@ -1399,6 +1399,35 @@ def view_settings(project):
     return out
 
 
+def kept_operations(text):
+    """From what a design keeps of its document (Project.extra), the operations only: their settings
+    belong to the objects that name them, wherever those go."""
+    operations = _kept(text).get("operations")
+    return json.dumps({"operations": operations}, separators=(",", ":")) if isinstance(operations, list) else ""
+
+
+def kind_of(shape):
+    """How StencilCraft cuts this object when that is not its plain cut, such as "kiss-cut", or None."""
+    kind = _kept(shape.extra).get("kind")
+    return kind if kind in CUT_KINDS[1:] else None
+
+
+def cut_settings(shape, operations):
+    """This object's kind of cut (kind_of) and the settings of its operation among `operations`, to compare."""
+    kind, ident = kind_of(shape), _kept(shape.extra).get("id")
+    found = next((op.get("settings") for op in operations if isinstance(op, dict) and op.get("kind") == (kind or "cut")
+                  and isinstance(op.get("members"), list) and ident in op["members"]), None)
+    return kind, json.dumps(found or {}, sort_keys=True)
+
+
+def other_cuts(project):
+    """The kinds of StencilCraft cut besides the plain one that this design sends, as "kiss cut and die cut"."""
+    from . import editor_model
+    found = {kind_of(shape) for shape in editor_model.live_shapes(project.shapes, project.layers)
+             if shape.visible and shape.action == "Cut" and editor_model.outline_cut(shape)}
+    return " and ".join(kind.replace("-", " ") for kind in CUT_KINDS[1:] if kind in found)
+
+
 def with_view(project, *, spacing, divisions, style, shown, snap, smart):
     """The design with Design's grid and snap settings in what it writes to StencilCraft.
     StencilCraft's own snap settings Cutline has no control for stay as they were."""
@@ -1531,6 +1560,25 @@ def _segments(steps, place):
     return out + ["ClosePath"]
 
 
+def _curved(shape, points, handles, place):
+    """One contour of a Path or Compound as path elements."""
+    frame = lambda p: (shape.x + p[0] * shape.width, shape.y + p[1] * shape.height)  # noqa: E731
+    anchors = [frame(p) for p in points]
+    out = [{"MoveTo": _pt(place(anchors[0]))}]
+    count = len(anchors)
+    for i in range(count if shape.closed else count - 1):
+        j = (i + 1) % count
+        first, second = handles[i], handles[j]
+        c1 = frame(first[1]) if first else anchors[i]
+        c2 = frame(second[0]) if second else anchors[j]
+        if c1 == anchors[i] and c2 == anchors[j]:
+            if j != 0:
+                out.append({"LineTo": _pt(place(anchors[j]))})
+        else:
+            out.append({"CurveTo": [_pt(place(c1)), _pt(place(c2)), _pt(place(anchors[j]))]})
+    return out + (["ClosePath"] if shape.closed else [])
+
+
 def shape_path(shape):
     """A Cutline object's outline as StencilCraft path elements: curves stay curves.
     Ellipses become four cubic arcs (within 0.03 % of the radius)."""
@@ -1552,23 +1600,8 @@ def shape_path(shape):
                           ("C", (cx + kx, cy - ry), (cx + rx, cy - ky), (cx + rx, cy))], place)
     if shape.kind == "Line":
         return _polyline(((x, y), (x + w, y + h)), False, place)
-    if shape.kind == "Path":
-        frame = lambda p: (x + p[0] * w, y + p[1] * h)  # noqa: E731
-        anchors = [frame(p) for p in shape.points]
-        handles = shape.handles or ((),) * len(anchors)
-        out = [{"MoveTo": _pt(place(anchors[0]))}]
-        count = len(anchors)
-        for i in range(count if shape.closed else count - 1):
-            j = (i + 1) % count
-            first, second = handles[i], handles[j]
-            c1 = frame(first[1]) if first else anchors[i]
-            c2 = frame(second[0]) if second else anchors[j]
-            if c1 == anchors[i] and c2 == anchors[j]:
-                if j != 0:
-                    out.append({"LineTo": _pt(place(anchors[j]))})
-            else:
-                out.append({"CurveTo": [_pt(place(c1)), _pt(place(c2)), _pt(place(anchors[j]))]})
-        return out + (["ClosePath"] if shape.closed else [])
+    if shape.kind == "Path" or shape.handles:
+        return [element for points, handles in shape.rings() for element in _curved(shape, points, handles, place)]
     out = []
     for path in shape.paths():          # compound paths, text outlines, traced stickers: page polylines
         out += _polyline(path.points, path.closed, lambda p: (float(p[0]), float(p[1])))
@@ -1669,6 +1702,7 @@ def document(project):
                 and all(extras[i]["fp"][extras[i]["part"]] == _fingerprint(project.shapes[i]) for i in indices):
             whole.add(ident)
     original_to_new = {}
+    written_whole = set()
     for index, (shape, extra) in enumerate(zip(project.shapes, extras)):
         ident = extra.get("id")
         unchanged = ident in whole and isinstance(extra.get("path"), list)
@@ -1683,8 +1717,10 @@ def document(project):
             if not shape.contours:
                 continue
             # A traced sticker: its image above, and its cut outline as a shape of its own.
-        if unchanged and ident in original_to_new:
+        if unchanged and ident in written_whole:
             continue        # the other parts of an object already written whole
+        if unchanged:
+            written_whole.add(ident)
         number = len(shapes) + 1
         if ident is not None:
             original_to_new.setdefault(ident, number)
@@ -1960,14 +1996,21 @@ def _not_written(project, margin):
     if styled:
         notes.append(f"{_plural(styled, 'dashed or dotted line')} saved as solid lines. StencilCraft has no line "
                      "styles.")
+    if any(shape.line_corner != "corner" or shape.line_cap != "flat" or shape.print_line for shape in project.shapes):
+        notes.append("Line corners, line ends and Print line are not saved.")
     shadows = sum(1 for shape in project.shapes if shape.shadow)
     if shadows:
         notes.append(f"{_plural(shadows, 'shadow')} not saved. StencilCraft has no shadows.")
     sketches = sum(1 for shape in project.shapes if shape.sketch)
     if sketches:
         notes.append(f"{_plural(sketches, 'sketch fill')} not saved. Only the outlines are.")
+    edges = sum(1 for shape in project.shapes if shape.edge)
+    if edges:
+        notes.append(f"{_plural(edges, 'sketch edge')} not saved. Only the plain outlines are.")
     if any(not editor_model.outline_cut(shape) for shape in project.shapes):
         notes.append("Outlines left out of the cut are saved as objects that do not cut.")
+    if project.mirrored:
+        notes.append("Mirror when sent is not saved. StencilCraft has no such setting.")
     if project.mat != "auto":
         notes.append("The cutting mat is not saved. StencilCraft has no mat setting.")
     return notes
