@@ -799,6 +799,9 @@ Common `cut` options:
   Minimum start height saved in Send; `0 0` and `0` cut without them).
   `testcut` takes the same two. Given for a cut that scans marks, they are
   reported as not used.
+- Test cuts: `testcut --stock WIDTH HEIGHT` gives the size in mm of a blank
+  piece, in place of `--sheet`. A Portrait 3 needs it: every named sheet is
+  wider than it can cut.
 - Source: `--from FILE` cuts an SVG, DXF, Studio3, StencilCraft, `.2mf` or
   print ZIP. Without it, `cut` uses the card layout. `--color` cuts one line
   color.

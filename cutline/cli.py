@@ -993,7 +993,14 @@ def _testcut(args, link, options):
         device = graphtec.device_by_name(args.cutter or presets.DEFAULT_CUTTER)
         preset = presets.get(args.preset or config.DEFAULT_PRESET, device.name)
         base = dataclasses.replace(preset.cut_settings(), **advanced_settings(args))
-        w, h = geometry.sheet(args.sheet).size(portrait=not args.landscape)
+        if args.stock:
+            if args.landscape:
+                raise ValueError("--landscape turns a named sheet; give --stock as it lies on the mat.")
+            w, h = args.stock
+            if not (w > 0 and h > 0):
+                raise ValueError("--stock needs a positive width and height in mm.")
+        else:
+            w, h = geometry.sheet(args.sheet).size(portrait=not args.landscape)
         ts = testcut.build(
             device, base, forces=args.force, speeds=args.speed,
             passes=args.passes, depths=args.depth, size_mm=args.size,
@@ -1008,7 +1015,7 @@ def _testcut(args, link, options):
 
     label = "square-and-triangle samples" if ts.shape == "studio" else "squares"
     say(f"\nTest sheet: {len(ts.cells)} {label} of {ts.size_mm:g} mm on "
-        f"{args.sheet}", style="bold")
+        f"{f'{w:g} x {h:g} mm stock' if args.stock else args.sheet}", style="bold")
     e = ts.extent()
     say(f"  occupies {e.w:.0f} x {e.h:.0f} mm from "
         f"({e.x + ts.start_shift_mm[0]:.0f}, {e.y + ts.start_shift_mm[1]:.0f}); {len(ts.stream):,} bytes")
@@ -1859,8 +1866,12 @@ def main(argv=None):
 
     tc = sub.add_parser("testcut",
                         help="cut one test shape per settings combination")
-    tc.add_argument("--sheet", default=config.DEFAULT_SHEET,
-                    choices=sorted(geometry.SHEETS))
+    stock = tc.add_mutually_exclusive_group()
+    stock.add_argument("--sheet", default=config.DEFAULT_SHEET,
+                       choices=sorted(geometry.SHEETS))
+    stock.add_argument("--stock", type=float, nargs=2, metavar=("WIDTH", "HEIGHT"),
+                       help="size in mm of the blank piece on the mat, for a cutter narrower than "
+                            "every named sheet")
     tc.add_argument("--landscape", action="store_true")
     tc.add_argument("--cutter")
     tc.add_argument("--preset", default=config.DEFAULT_PRESET,

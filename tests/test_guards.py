@@ -2412,6 +2412,26 @@ class TestUnknownNamesInTheCli(unittest.TestCase):
                 mock.patch.object(cli, "show_checks"):
             self.assertEqual(cli.main(["cut", "--dry-run", "--skip", "7"]), 0)
 
+    def test_a_test_cut_takes_the_size_of_the_blank_on_the_mat(self):
+        from cutline import cli
+        portrait = ("testcut", "--dry-run", "--cutter", "Silhouette Portrait 3", "--no-track-enhancing")
+        for size, message in ((("--sheet", "A4"), "too large for Silhouette Portrait 3"),
+                              (("--stock", "210", "200"), "too large for Silhouette Portrait 3"),
+                              (("--stock", "180", "0"), "positive width and height"),
+                              (("--stock", "nan", "200"), "positive width and height"),
+                              (("--stock", "180", "200", "--landscape"), "turns a named sheet")):
+            with self.subTest(size=size):
+                code, printed = self.run_cli(*portrait, *size)
+                self.assertEqual(code, 1)
+                self.assertIn(message, printed)
+        with tempfile.TemporaryDirectory() as out, mock.patch.object(cli, "say") as say, \
+                mock.patch.object(cli.testcut, "build", wraps=cli.testcut.build) as build:
+            self.assertEqual(cli.main([*portrait, "--stock", "180", "200", "--out", out]), 0)
+            proof = (pathlib.Path(out) / "testcut-map.svg").read_text()
+        self.assertTrue(any("180 x 200 mm stock" in str(call.args[0]) for call in say.call_args_list if call.args))
+        self.assertEqual((build.call_args.kwargs["sheet_w_mm"], build.call_args.kwargs["sheet_h_mm"]), (180, 200))
+        self.assertRegex(proof, r'viewBox="0 0 180(\.0+)? 200(\.0+)?"')
+
     def test_a_test_cut_axis_that_is_not_a_number_is_refused(self):
         for value in ("25,oops", "inf"):
             code, printed = self.run_cli("testcut", "--dry-run", "--force", value)
