@@ -291,7 +291,7 @@ it crosses, so they cut as one outline.
   - **Place Single Stones** adds one stone where you click the page, and removes
     a stone you click. A click too close to another stone adds nothing. Escape,
     another tool or another panel stops it.
-- **Emboss…**: adds lines for an embossing tool, which presses the sheet into
+- **Emboss…** (under **Effect**): adds lines for an embossing tool, which presses the sheet into
   a soft embossing mat. **Fill** is None (the outline alone), Lines,
   Crosshatch, Concentric (the outline repeated inward) or Spiral.
   **Score the edge first** scores the outline with the blade in Tool Holder 1,

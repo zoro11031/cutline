@@ -4766,6 +4766,23 @@ worker, = set(threading.enumerate()) - before
         self.assertIsNone(window.job_nest, "another file is not nested unasked")
         self.assertTrue(marks.isChecked())
 
+    def test_one_copy_a_sheet_gets_the_mark_scan_back(self):
+        from cutline import matrix_copy
+
+        window = self.window
+        marks = window.controls["registration"]
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape("Rectangle", 20, 20, 30, 40),))
+        window.use_artwork(project.artwork("Cut"), "part.svg", kind=qt_gui.sources.CUT_FILE)
+        window.set_matrix_copy(matrix_copy.Options())
+        self.assertFalse(marks.isChecked())
+        window.set_matrix_copy(matrix_copy.Options(columns=1, rows=1, total=5))
+        self.assertTrue(marks.isChecked(), "each printed sheet is cut where its marks are")
+        window.open_nest_job().apply_button.click()
+        self.assertFalse(marks.isChecked())
+        window.open_nest_job().remove_button.click()
+        self.assertIsNotNone(window.matrix_copy)
+        self.assertTrue(marks.isChecked())
+
     def test_a_package_without_marks_stays_without_them_after_matrix_copy(self):
         from cutline import twomf
 

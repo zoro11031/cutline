@@ -4804,14 +4804,14 @@ class Window(Adw.ApplicationWindow):
         self.sync_layout_marks(restore_marks)
 
     def sync_layout_marks(self, restore=True):
-        """Copied and nested jobs are cut without the mark scan. Taking both away turns it back on
-        if they turned it off."""
+        """Copied and nested jobs are cut without the mark scan. A job cut where it was drawn gets the
+        scan back if they turned it off, one copy a sheet too."""
         was, self._suppress = self._suppress, True
         moved = self.job_nest or (self.matrix_copy and matrix_copy.moves_copies(self.matrix_copy))
         if moved and self.r_register.get_active():
             self.copies_hid_marks = True
             self.r_register.set_active(False)
-        elif not (self.matrix_copy or self.job_nest):
+        elif not moved:
             if self.copies_hid_marks and restore:
                 self.r_register.set_active(True)
             self.copies_hid_marks = False

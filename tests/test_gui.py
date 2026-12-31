@@ -3227,6 +3227,22 @@ class TestDesignWorkspace(unittest.TestCase):
         self.assertIsNone(win.job_nest, 'another file is not nested unasked')
         self.assertTrue(win.r_register.get_active())
 
+    def test_one_copy_a_sheet_gets_the_mark_scan_back(self):
+        from cutline import matrix_copy
+        win = self.make_window()
+        project = editor_model.Project(215.9, 279.4, (editor_model.Shape('Rectangle', 20, 20, 30, 40),))
+        win.set_artwork(project.artwork('Cut'), 'part.svg')
+        one_a_sheet = matrix_copy.Options(columns=1, rows=1, total=5)
+        win.set_matrix_copy(matrix_copy.Options())
+        self.assertFalse(win.r_register.get_active())
+        win.set_matrix_copy(one_a_sheet)
+        self.assertTrue(win.r_register.get_active(), 'each printed sheet is cut where its marks are')
+        win.open_nest_job().apply_button.emit('clicked')
+        self.assertFalse(win.r_register.get_active())
+        win.open_nest_job().remove_button.emit('clicked')
+        self.assertIsNotNone(win.matrix_copy)
+        self.assertTrue(win.r_register.get_active())
+
     def test_a_package_without_marks_stays_without_them_after_matrix_copy(self):
         from cutline import twomf
         win = self.make_window()

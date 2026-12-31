@@ -2510,15 +2510,15 @@ class Window(QMainWindow):
         self.sync_layout_marks(restore_marks)
 
     def sync_layout_marks(self, restore=True):
-        """Copied and nested jobs are cut without the mark scan. Taking both away turns it back on
-        if they turned it off."""
+        """Copied and nested jobs are cut without the mark scan. A job cut where it was drawn gets the
+        scan back if they turned it off, one copy a sheet too."""
         marks = self.controls["registration"]
         with self.editing():
             moved = self.job_nest or (self.matrix_copy and matrix_copy.moves_copies(self.matrix_copy))
             if moved and marks.isChecked():
                 self.copies_hid_marks = True
                 marks.setChecked(False)
-            elif not (self.matrix_copy or self.job_nest):
+            elif not moved:
                 if self.copies_hid_marks and restore:
                     marks.setChecked(True)
                 self.copies_hid_marks = False
